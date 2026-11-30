@@ -185,7 +185,7 @@
   const starsHtml = (n, cls = '') => `<span class="stars ${cls}" aria-label="${n} out of 5">${'★'.repeat(Math.round(n))}<i>${'★'.repeat(5 - Math.round(n))}</i></span>`;
   function coverHtml(p, opts = {}) {
     if (p.cover) return coverMedia(p.cover);
-    const hues = [[229, 87, 61, 243, 178, 108], [200, 70, 60, 90, 100, 150], [240, 120, 70, 120, 60, 50], [180, 60, 50, 243, 150, 90]];
+    const hues = [[124, 92, 255, 200, 176, 255], [108, 72, 240, 90, 100, 150], [150, 120, 255, 120, 60, 180], [84, 56, 210, 165, 139, 255]]; // purple family for products without a cover
     const h = hues[(p.id || 0) % hues.length];
     const g = `radial-gradient(circle at 25% 35%, rgba(${h[0]},${h[1]},${h[2]},.75), transparent 55%), radial-gradient(circle at 78% 72%, rgba(${h[3]},${h[4]},${h[5]},.55), transparent 55%)`;
     const mark = p.kinds?.includes('video') ? I.play : kindIcon[p.kinds?.[0]] || I.file;

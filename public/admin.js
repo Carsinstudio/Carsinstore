@@ -1011,7 +1011,7 @@
           <label class="field"><span>What's there</span><select class="input" name="kind"><option value="video"${f?.kind === 'video' || !f ? ' selected' : ''}>Videos</option><option value="file"${f && f.kind !== 'video' ? ' selected' : ''}>Files (ZIP, PDFs, other)</option></select></label>
           <label class="field"><span>Size (optional)</span><input class="input" name="size" placeholder="e.g. 4.5 GB" value="${f?.size ? esc(size(f.size)) : ''}"></label>
         </div>
-        <div style="font-size:13px;margin:4px 0 0;padding:10px 12px;border-radius:10px;background:rgba(243,178,108,.08);border:1px solid rgba(243,178,108,.25);color:var(--muted)">On Google Drive, set sharing to <b>Anyone with the link</b> (Viewer), or buyers will be asked to request access.</div>
+        <div style="font-size:13px;margin:4px 0 0;padding:10px 12px;border-radius:10px;background:rgba(200, 176, 255,.08);border:1px solid rgba(200, 176, 255,.25);color:var(--muted)">On Google Drive, set sharing to <b>Anyone with the link</b> (Viewer), or buyers will be asked to request access.</div>
         <div class="actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn btn-primary">${f ? 'Save' : 'Add link'}</button></div>
       </form>`, (m, close) => {
       $('#lf', m).addEventListener('submit', async e => {
@@ -1222,7 +1222,7 @@
         <select data-block title="Text style" aria-label="Text style"><option value="p">Normal</option><option value="h2">Heading 1</option><option value="h3">Heading 2</option><option value="h4">Heading 3</option><option value="blockquote">Quote</option></select><span class="sep"></span>
         ${btn('bold', RI.b, 'Bold (Ctrl+B)')}${btn('italic', RI.i, 'Italic (Ctrl+I)')}${btn('underline', RI.u, 'Underline (Ctrl+U)')}${btn('strikeThrough', RI.s, 'Strikethrough')}<span class="sep"></span>
         ${btn('link', RI.link, 'Link')}${productId ? btn('image', RI.img, 'Add a picture') : ''}${btn('video', RI.video, 'Add a YouTube or Vimeo video')}${btn('code', RI.code, 'Code')}<span class="sep"></span>
-        <label class="rte-col" title="Text colour">${RI.color}<i style="background:#f3b26c"></i><input type="color" data-color="foreColor" value="#f3b26c" aria-label="Text colour"></label>
+        <label class="rte-col" title="Text colour">${RI.color}<i style="background:#c8b0ff"></i><input type="color" data-color="foreColor" value="#c8b0ff" aria-label="Text colour"></label>
         <label class="rte-col" title="Highlight">${RI.mark}<i style="background:#5a3a12"></i><input type="color" data-color="hiliteColor" value="#5a3a12" aria-label="Highlight"></label><span class="sep"></span>
         ${btn('justifyLeft', RI.left, 'Align left')}${btn('justifyCenter', RI.center, 'Centre')}${btn('justifyRight', RI.right, 'Align right')}<span class="sep"></span>
         ${btn('insertOrderedList', RI.ol, 'Numbered list')}${btn('insertUnorderedList', RI.ul, 'Bullet list')}<span class="sep"></span>
