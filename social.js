@@ -992,6 +992,40 @@ Rules: never claim results you weren't given, never promise jobs, clients or inc
   }
 
   let generating = false;
+  // The reverse of rebrandQueue: queued branding mornings that fall on a product day become product posts again
+  // (as drafts to approve). Used when product days are switched back on.
+  async function productQueue() {
+    const s = getSettings();
+    const platforms = activePlatforms(s);
+    if (!configured.ai()) throw new Error('Add ANTHROPIC_API_KEY in Railway first.');
+    const soon = "datetime('now', '+30 minutes')";
+    const dayList = [...new Set(all(`SELECT substr(scheduled_at, 1, 10) AS day FROM social_posts WHERE slot = 'morning' AND kind = 'brand'
+      AND status IN ('draft', 'failed') AND scheduled_at > ${soon} AND platform != 'pinterest'`).map(r => r.day))].filter(day => isProductDay(day, s)).sort();
+    if (!dayList.length) return { days: 0, created: 0 };
+    const products = pickProducts(dayList.length);
+    if (!products.length) throw new Error('Publish some products first.');
+    const days = products.map((product, i) => ({ product, date: new Date(dayList[i] + 'T00:00:00Z') }));
+    const posts = await writePosts(days, s);
+    const hour = Math.min(Math.max(Number(s.social_hour) || 10, 0), 23);
+    let created = 0;
+    for (const d of posts) {
+      const day = days[d.day - 1]; if (!day) continue;
+      const date = day.date.toISOString().slice(0, 10);
+      run(`DELETE FROM social_posts WHERE slot = 'morning' AND kind = 'brand' AND substr(scheduled_at, 1, 10) = ? AND status IN ('draft', 'failed') AND scheduled_at > ${soon}`, date);
+      for (const platform of platforms) {
+        if (platform === 'pinterest') continue;
+        if (platform === 'tiktok') d.tiktok = d.instagram;
+        if (!String(d[platform] || '').trim()) continue;
+        const at = new Date(day.date); at.setUTCHours(hour - 1, STAGGER[platform], 0, 0); // WAT is UTC+1
+        run("INSERT INTO social_posts (platform, product_id, text, title, image_url, link, scheduled_at, slot, kind, media) VALUES (?, ?, ?, ?, ?, ?, ?, 'morning', 'product', ?)",
+          platform, day.product.id, finalText(platform, d[platform], day.product), platform === 'tiktok' ? day.product.title.slice(0, 90) : null,
+          imageFor(day.product, s), productUrl(day.product, platform), sqlTime(at), mediaFor(platform, date, s));
+        created++;
+      }
+    }
+    return { days: dayList.length, created };
+  }
+
   async function generateWeek({ force = false } = {}) {
     const s = getSettings();
     const platforms = activePlatforms(s);
@@ -1254,6 +1288,11 @@ Only describe what the product details say. No hashtags, no links, no website na
     r.ok ? res.json(r) : bad(res, r.error);
   }));
   // Rewrites the queued week to the new mix (branding posts on non-product days and in place of product tips).
+  admin.post('/social/reproduct', wrap(async (_req, res) => {
+    if (generating) return bad(res, 'Already writing posts. Give it a minute.');
+    generating = true;
+    try { res.json(await productQueue()); } catch (e) { bad(res, e.message); } finally { generating = false; }
+  }));
   admin.post('/social/rebrand', wrap(async (_req, res) => {
     if (!configured.ai()) return bad(res, 'Add ANTHROPIC_API_KEY in Railway first.');
     if (generating) return bad(res, 'Already writing posts. Give it a minute.');
