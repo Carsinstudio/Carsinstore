@@ -336,6 +336,17 @@
     const NAME = { x: 'X', linkedin: 'LinkedIn', facebook: 'Facebook', instagram: 'Instagram', pinterest: 'Pinterest', tiktok: 'TikTok' };
     const KIND = { product: 'Product', question: 'Evening · Question', tip: 'Evening · Tip', review: 'Evening · Buyer review', own: 'Your post' };
     const isReel = p => p.media === 'reel' && ['instagram', 'facebook', 'tiktok'].includes(p.platform) && p.product_id;
+    // TikTok isn't auto-posted (TikTok only approves posting apps used by many accounts), so product days get a
+    // card to post it by hand: the same short video as Instagram, and the Instagram caption to paste.
+    const tikCaptions = {};
+    const tikCard = posts => {
+      const src = posts.find(p => p.kind === 'product' && p.product_id && p.platform === 'instagram') || posts.find(p => p.kind === 'product' && p.product_id && p.platform === 'facebook');
+      if (!src || String(s.social_platforms || '').split(',').includes('tiktok')) return '';
+      tikCaptions[src.id] = String(src.text || '').slice(0, 2200);
+      return `<div class="panel" style="margin:0;border-style:dashed"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><b style="font-weight:500">TikTok</b><span class="status pending" style="font-size:9.5px">Post it yourself</span></div>
+        <p class="muted" style="font-size:12.5px;line-height:1.55;margin:0 0 12px">TikTok doesn't allow auto-posting for one account, so this one is yours: download the video, open TikTok, upload it, paste the caption and add a trending sound. About 2 minutes. In TikTok Studio on the web you can also schedule it.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm btn-primary" data-tt-video="${src.product_id}" data-tt-name="${esc(String(src.product || 'product').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40))}">Download video</button><button class="btn btn-sm" data-tt-caption="${src.id}">Copy caption</button></div></div>`;
+    };
     const xLen = t => String(t).replace(/https?:\/\/\S+/g, 'x'.repeat(23)).length; // X counts each link as 23
     const s = d.settings, on = String(s.social_platforms || '').split(',');
     const acct = p => d.accounts[p];
@@ -406,7 +417,7 @@
       </form></details>
       <div class="box-head" style="padding:0 0 10px"><h3 style="font-size:18px">Coming up</h3></div>
       ${queue.length ? Object.entries(byDay).map(([day, posts]) => `<h4 style="margin:18px 0 10px;font-weight:500">${new Date(day + 'T12:00:00Z').toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })} <span class="dim" style="font-weight:400">· ${esc(posts[0].product || '')}</span></h4>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px">${posts.map(card).join('')}</div>`).join('')
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px">${posts.map(card).join('')}${tikCard(posts)}</div>`).join('')
         : `<div class="empty"><h3>No posts queued</h3><p>${Object.keys(d.accounts).length && d.ready.ai ? 'Press "Write next week\'s posts", or wait: a new week is written automatically when the queue runs low.' : 'Connect an account and add the API key, then the first week is written automatically.'}</p></div>`}
       `);
 
@@ -502,6 +513,19 @@
         modal(`<h3>Video preview</h3><video src="${esc(r.url)}" controls autoplay muted playsinline style="width:100%;max-height:70vh;border-radius:12px;background:#000;margin-top:12px"></video>
           <div class="actions"><button class="btn" data-close>Close</button></div>`);
       } catch (err) { toast(err.message, true); } finally { b.disabled = false; b.textContent = label; }
+    }));
+    $$('[data-tt-video]').forEach(b => b.addEventListener('click', async () => {
+      const label = b.textContent; b.disabled = true; b.textContent = 'Making video…';
+      try {
+        const r = await api(`/api/admin/social/reel/${b.dataset.ttVideo}`, { method: 'POST' });
+        const a = document.createElement('a'); a.href = r.url; a.download = `${b.dataset.ttName || 'product'}-tiktok.mp4`; document.body.appendChild(a); a.click(); a.remove();
+        toast('Video downloading. Upload it in the TikTok app.');
+      } catch (err) { toast(err.message, true); } finally { b.disabled = false; b.textContent = label; }
+    }));
+    $$('[data-tt-caption]').forEach(b => b.addEventListener('click', async () => {
+      const id = b.dataset.ttCaption, edited = $(`[data-text="${id}"]`)?.value;
+      try { await navigator.clipboard.writeText(edited ?? tikCaptions[id] ?? ''); toast('Caption copied. Paste it in TikTok.'); }
+      catch { modal(`<h3>TikTok caption</h3><textarea class="input" rows="10" style="margin-top:12px;font-size:13px">${esc(edited ?? tikCaptions[id] ?? '')}</textarea><div class="actions"><button class="btn btn-primary" data-close>Done</button></div>`); }
     }));
     $('#so-all')?.addEventListener('click', async () => { const r = await api('/api/admin/social/approve-all', { method: 'POST' }); toast(`Approved ${plural(r.approved, 'post')}`); social(); });
     $$('[data-post]').forEach(c => {
