@@ -1429,13 +1429,42 @@
       const blob = new Blob([rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n')], { type: 'text/csv' });
       Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: 'orders.csv' }).click();
     };
-    layout('orders', head('Orders', `<button class="btn" id="csv">Export CSV</button>`) + (shown.length ? `
+    layout('orders', head('Orders', `<button class="btn" id="csv">Export CSV</button><button class="btn btn-primary" id="send-product">Send a product</button>`) + (shown.length ? `
       <div class="panel tbl-wrap" style="padding:0"><table class="tbl"><tr><th>Ref</th><th>Date</th><th>Buyer</th><th>Product</th><th>Amount</th><th>Status</th><th></th></tr>
       ${shown.map(o => `<tr><td class="dim" style="font-family:var(--mono);font-size:12px">${esc(o.ref)}</td><td class="muted">${date(o.created_at)}</td><td><div>${esc(o.name || 'No name')}</div><small class="dim">${esc(o.email)}${o.phone ? ' · ' + esc(o.phone) : ''}</small>${o.affiliate_code ? `<div><span class="status free" title="Referred by an affiliate">via ${esc(o.affiliate_code)}</span></div>` : ''}</td><td>${esc(o.title)}</td>
         <td>${o.amount_cents ? money(o.amount_cents, o.currency) : 'Free'}${o.coupon_code ? ` <small class="dim">${esc(o.coupon_code)}</small>` : ''}</td><td>${statusPill(o.status)}</td>
         <td style="text-align:right;white-space:nowrap">${o.status !== 'refunded' ? `<button class="btn btn-sm btn-ghost" data-copy="${esc(o.link)}" title="Copy this buyer's private download link">Copy link</button>${S.store.emails ? `<button class="btn btn-sm btn-ghost" data-resend="${o.id}">Email link</button>` : ''}<button class="btn btn-sm btn-ghost" data-revoke="${o.id}">Revoke</button>` : ''}</td></tr>`).join('')}</table></div>`
       : '<div class="empty"><h3>No orders yet</h3><p>Purchases and free claims will show up here.</p></div>'));
     $('#csv').addEventListener('click', csv);
+    $('#send-product').addEventListener('click', async () => {
+      const prods = (await api('/api/admin/products')).sort((a, b) => (b.published - a.published) || a.name.localeCompare(b.name));
+      modal(`<h3>Send a product</h3>
+        <p class="muted" style="margin:6px 0 14px;font-size:13px">For a buyer who paid but didn't get their files, or anyone you want to give a product to. It's free for them and shows in Orders as "granted".${S.store.emails ? ' We email them the download link.' : ''}</p>
+        <form id="sp" style="display:grid;gap:10px">
+          <label class="field" style="margin:0"><span>Product</span><select class="input" name="productId" required><option value="">Choose a product…</option>${prods.map(p => `<option value="${p.id}">${esc(p.name)}${p.published ? '' : ' (draft)'}</option>`).join('')}</select></label>
+          <label class="field" style="margin:0"><span>Their email</span><input class="input" name="email" type="email" required placeholder="their@email.com" autocomplete="off"></label>
+          <label class="field" style="margin:0"><span>Their name (optional)</span><input class="input" name="name" placeholder="e.g. Ada" autocomplete="off"></label>
+          <div class="error-msg" id="sp-err"></div>
+          <div class="actions" style="margin-top:4px"><button type="button" class="btn" data-close>Cancel</button><button class="btn btn-primary" id="sp-go">Send it</button></div>
+        </form>`, (m, close) => {
+        $('#sp', m).addEventListener('submit', async e => {
+          e.preventDefault();
+          const f = e.target, btn = $('#sp-go', m);
+          $('#sp-err', m).textContent = '';
+          if (!f.productId.value) { $('#sp-err', m).textContent = 'Choose a product.'; return; }
+          btn.disabled = true; btn.textContent = 'Sending…';
+          try {
+            const r = await api('/api/admin/grant', { method: 'POST', body: { productId: Number(f.productId.value), email: f.email.value.trim(), name: f.name.value.trim() } });
+            const title = f.productId.selectedOptions[0].textContent;
+            close();
+            modal(`<h3>Sent</h3><p class="muted" style="margin:6px 0 14px">${r.emailed ? `We emailed <b>${esc(f.email.value.trim())}</b> their download link for <b>${esc(title)}</b>. Here it is too, in case it lands in spam:` : `Send <b>${esc(f.email.value.trim())}</b> this private download link for <b>${esc(title)}</b>:`}</p>
+              <input class="input" readonly value="${esc(r.link)}" onclick="this.select()">
+              <div class="actions"><button class="btn" data-close>Done</button><button class="btn btn-primary" id="cp">Copy link</button></div>`, (m2) => { $('#cp', m2).onclick = () => copyText(r.link, 'Link copied'); });
+            orders();
+          } catch (err) { $('#sp-err', m).textContent = err.message; btn.disabled = false; btn.textContent = 'Send it'; }
+        });
+      });
+    });
     $$('[data-copy]').forEach(b => b.addEventListener('click', async () => {
       try { await navigator.clipboard.writeText(b.dataset.copy); toast('Download link copied. Paste it to the buyer.'); } catch { prompt('Copy this link:', b.dataset.copy); }
     }));
