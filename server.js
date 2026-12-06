@@ -455,9 +455,35 @@ async function paystack(method, pathname, body, { full = false } = {}) {
 async function confirmPayment(order) {
   if (!PAYSTACK_KEY || !order?.payment_ref || order.status !== 'pending') return order;
   const t = await paystack('GET', `/transaction/verify/${encodeURIComponent(order.payment_ref)}`);
-  const paid = t.status === 'success' && Number(t.amount) === order.amount_cents && String(t.currency).toLowerCase() === order.currency.toLowerCase();
-  return paid ? fulfill(order.id) : order;
+  const amountOk = Number(t.amount) >= order.amount_cents, currencyOk = String(t.currency).toLowerCase() === order.currency.toLowerCase();
+  if (t.status === 'success' && amountOk && currencyOk) {
+    console.log(`Paystack: order ${order.id} paid (${order.payment_ref}${Number(t.amount) > order.amount_cents ? `, charged ${t.amount} incl. fees` : ''}), files released`);
+    return fulfill(order.id);
+  }
+  if (t.status === 'success') console.error(`Paystack: order ${order.id} PAID BUT NOT RELEASED: Paystack charged ${t.amount} ${t.currency}, order expects ${order.amount_cents} ${order.currency}`);
+  order.paystack = { status: t.status, amount: Number(t.amount), currency: String(t.currency || '').toLowerCase(), gateway: t.gateway_response || '', amountOk, currencyOk };
+  return order;
 }
+
+// Safety net: every few minutes, ask Paystack about unconfirmed orders from the last 3 days, so a payment is
+// delivered even if Paystack's webhook doesn't reach us or the buyer closes the page before coming back.
+let checkingPending = false;
+async function checkPendingPayments({ days = 3, limit = 40 } = {}) {
+  if (!PAYSTACK_KEY || checkingPending) return [];
+  checkingPending = true;
+  const out = [];
+  try {
+    const due = all(`SELECT * FROM orders WHERE status = 'pending' AND payment_ref IS NOT NULL AND created_at >= datetime('now', ?)
+      ORDER BY id DESC LIMIT ?`, `-${days} days`, limit);
+    for (const o of due) {
+      try { const r = await confirmPayment(o); out.push({ id: o.id, ref: orderRef(o), status: r.status, paystack: r.paystack || null }); }
+      catch (e) { out.push({ id: o.id, ref: orderRef(o), status: 'pending', error: e.message }); }
+    }
+  } finally { checkingPending = false; }
+  return out;
+}
+setTimeout(() => checkPendingPayments().catch(e => console.error('Payment check:', e.message)), 20 * 1000).unref();
+setInterval(() => checkPendingPayments().catch(e => console.error('Payment check:', e.message)), Number(process.env.PAYMENT_CHECK_SECONDS || 300) * 1000).unref();
 
 // ---------- abandoned checkout reminders ----------
 // A buyer who opened Paystack checkout but didn't pay gets one "still want it?" email, between 1 and 48 hours later.
@@ -711,8 +737,9 @@ app.post('/api/paystack/webhook', express.raw({ type: '*/*' }), wrap(async (req,
   if (!PAYSTACK_KEY) return res.status(400).end();
   const expected = crypto.createHmac('sha512', PAYSTACK_KEY).update(req.body).digest('hex');
   const given = String(req.headers['x-paystack-signature'] || '');
-  if (given.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected))) return res.status(401).end();
+  if (given.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected))) { console.error('Paystack webhook: bad signature (check the secret key)'); return res.status(401).end(); }
   const event = JSON.parse(req.body.toString('utf8'));
+  console.log(`Paystack webhook: ${event.event} ${event.data?.reference || ''}`);
   if (event.event === 'charge.success' && event.data?.reference) {
     // Never trust the webhook payload alone: re-verify with Paystack before releasing files.
     await confirmPayment(one('SELECT * FROM orders WHERE payment_ref = ?', event.data.reference));
@@ -1026,7 +1053,8 @@ app.post('/api/checkout', limit({ name: 'checkout', max: 20, windowMs: 10 * 60 *
 // Paystack sends the buyer back here after paying (?reference=...).
 app.get('/api/paystack/callback', wrap(async (req, res) => {
   const order = one('SELECT * FROM orders WHERE payment_ref = ?', String(req.query.reference || req.query.trxref || ''));
-  if (!order) return res.redirect('/');
+  if (!order) { console.error('Paystack callback: no order for reference', req.query.reference || req.query.trxref); return res.redirect('/'); }
+  console.log(`Paystack callback: order ${order.id}`);
   await confirmPayment(order).catch(e => console.error('Paystack verify failed:', e.message));
   res.redirect(`/#/download/${order.access_token}`);
 }));
@@ -1630,6 +1658,12 @@ admin.post('/grant', (req, res) => {
   fulfill(id, 'granted');
   res.json({ ok: true, link: downloadUrl(token), emailed: mailer.enabled });
 });
+// "Check unpaid orders": asks Paystack about every unconfirmed order from the last 30 days, delivers the paid ones,
+// and reports what Paystack said about the rest.
+admin.post('/orders/check-pending', wrap(async (_req, res) => {
+  if (!PAYSTACK_KEY) return bad(res, 'Paystack is not connected.');
+  res.json({ results: await checkPendingPayments({ days: 30, limit: 200 }) });
+}));
 admin.post('/orders/:id/resend', wrap(async (req, res) => {
   const o = one('SELECT * FROM orders WHERE id = ?', req.params.id);
   if (!o) return bad(res, 'Not found', 404);

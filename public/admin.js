@@ -1429,13 +1429,29 @@
       const blob = new Blob([rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n')], { type: 'text/csv' });
       Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: 'orders.csv' }).click();
     };
-    layout('orders', head('Orders', `<button class="btn" id="csv">Export CSV</button><button class="btn btn-primary" id="send-product">Send a product</button>`) + (shown.length ? `
+    layout('orders', head('Orders', `<button class="btn" id="csv">Export CSV</button><button class="btn" id="check-pending">Check unpaid orders</button><button class="btn btn-primary" id="send-product">Send a product</button>`) + (shown.length ? `
       <div class="panel tbl-wrap" style="padding:0"><table class="tbl"><tr><th>Ref</th><th>Date</th><th>Buyer</th><th>Product</th><th>Amount</th><th>Status</th><th></th></tr>
       ${shown.map(o => `<tr><td class="dim" style="font-family:var(--mono);font-size:12px">${esc(o.ref)}</td><td class="muted">${date(o.created_at)}</td><td><div>${esc(o.name || 'No name')}</div><small class="dim">${esc(o.email)}${o.phone ? ' · ' + esc(o.phone) : ''}</small>${o.affiliate_code ? `<div><span class="status free" title="Referred by an affiliate">via ${esc(o.affiliate_code)}</span></div>` : ''}</td><td>${esc(o.title)}</td>
         <td>${o.amount_cents ? money(o.amount_cents, o.currency) : 'Free'}${o.coupon_code ? ` <small class="dim">${esc(o.coupon_code)}</small>` : ''}</td><td>${statusPill(o.status)}</td>
         <td style="text-align:right;white-space:nowrap">${o.status !== 'refunded' ? `<button class="btn btn-sm btn-ghost" data-copy="${esc(o.link)}" title="Copy this buyer's private download link">Copy link</button>${S.store.emails ? `<button class="btn btn-sm btn-ghost" data-resend="${o.id}">Email link</button>` : ''}<button class="btn btn-sm btn-ghost" data-revoke="${o.id}">Revoke</button>` : ''}</td></tr>`).join('')}</table></div>`
       : '<div class="empty"><h3>No orders yet</h3><p>Purchases and free claims will show up here.</p></div>'));
     $('#csv').addEventListener('click', csv);
+    $('#check-pending').addEventListener('click', async e => {
+      const b = e.currentTarget, label = b.textContent; b.disabled = true; b.textContent = 'Checking with Paystack…';
+      try {
+        const { results } = await api('/api/admin/orders/check-pending', { method: 'POST' });
+        const delivered = results.filter(r => r.status === 'paid');
+        const mismatch = results.filter(r => r.paystack?.status === 'success' && r.status !== 'paid');
+        const unpaid = results.filter(r => r.status === 'pending' && r.paystack?.status !== 'success');
+        modal(`<h3>Unpaid orders checked</h3>
+          <p class="muted" style="margin:8px 0 12px">Paystack was asked about ${plural(results.length, 'unconfirmed order')} from the last 30 days.</p>
+          <p style="margin:0 0 8px"><b>${delivered.length}</b> had actually been paid and are now delivered (the buyer was emailed their files).</p>
+          ${mismatch.length ? `<p style="margin:0 0 8px;color:#ff8b7a"><b>${mismatch.length}</b> were paid but at a different amount or currency, so they weren't released: ${mismatch.map(r => esc(r.ref)).join(', ')}. Use Send a product for these.</p>` : ''}
+          <p class="muted" style="margin:0 0 8px">${unpaid.length} were never paid (abandoned or declined)${unpaid.some(r => r.paystack?.gateway) ? ': ' + esc([...new Set(unpaid.map(r => r.paystack?.gateway).filter(Boolean))].slice(0, 4).join(', ')) : ''}.</p>
+          <div class="actions"><button class="btn btn-primary" data-close>Done</button></div>`);
+        if (delivered.length) orders();
+      } catch (err) { toast(err.message, true); } finally { b.disabled = false; b.textContent = label; }
+    });
     $('#send-product').addEventListener('click', async () => {
       const prods = (await api('/api/admin/products')).sort((a, b) => (b.published - a.published) || a.name.localeCompare(b.name));
       modal(`<h3>Send a product</h3>
