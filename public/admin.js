@@ -334,7 +334,7 @@
     if (q.get('error')) toast(q.get('error'), true);
     if (q.get('connected') || q.get('error')) history.replaceState(null, '', '#/admin/social');
     const NAME = { x: 'X', linkedin: 'LinkedIn', facebook: 'Facebook', instagram: 'Instagram', pinterest: 'Pinterest', tiktok: 'TikTok' };
-    const KIND = { product: 'Product', question: 'Evening · Question', tip: 'Evening · Tip', review: 'Evening · Buyer review', own: 'Your post' };
+    const KIND = { product: 'Product', question: 'Evening · Question', tip: 'Evening · Tip', review: 'Evening · Buyer review', own: 'Your post', value: 'Tip' };
     const isReel = p => p.media === 'reel' && ['instagram', 'facebook', 'tiktok'].includes(p.platform) && p.product_id;
     // TikTok isn't auto-posted (TikTok only approves posting apps used by many accounts), so product days get a
     // card to post it by hand: the same short video as Instagram, and the Instagram caption to paste.
@@ -365,7 +365,7 @@
     for (const post of queue) (byDay[post.scheduled_at.slice(0, 10)] ||= []).push(post);
     const drafts = queue.filter(p => p.status === 'draft').length;
     const card = p => `<div class="panel" style="padding:14px;margin:0" data-post="${p.id}">
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap"><b style="font-weight:500">${NAME[p.platform]}</b><span class="dim" style="font-size:12px">${when(p.scheduled_at)}</span>${p.kind && p.kind !== 'product' ? `<span class="status pending" style="font-size:9.5px">${p.kind === 'brand' ? `Branding · ${esc(p.ref || '')}` : KIND[p.kind]}</span>` : ''}${isReel(p) ? '<span class="status live" style="font-size:9.5px">Video</span>' : ''}
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap"><b style="font-weight:500">${NAME[p.platform]}</b><span class="dim" style="font-size:12px">${when(p.scheduled_at)}</span>${p.kind && p.kind !== 'product' ? `<span class="status pending" style="font-size:9.5px">${p.kind === 'brand' ? `Branding · ${esc(p.ref || '')}` : p.kind === 'value' ? `Tip · ${esc(p.ref || '')}` : KIND[p.kind]}</span>` : ''}${isReel(p) ? '<span class="status live" style="font-size:9.5px">Video</span>' : ''}
           <span class="status ${p.status === 'approved' ? 'live' : p.status === 'failed' ? 'draft' : 'pending'}" style="margin-left:auto">${p.status}</span></div>
         <div style="display:flex;gap:12px;align-items:flex-start">
           ${p.image_url ? `<button type="button" data-preview="${p.id}" title="See the picture full size" style="padding:0;border:0;background:none;cursor:zoom-in;flex:none;display:flex;flex-direction:column;align-items:center;gap:4px"><img src="${esc(p.image_url)}" alt="" style="width:96px;height:120px;object-fit:cover;border-radius:8px;display:block"><small class="dim" style="font-size:11px">Preview${(() => { try { const n = JSON.parse(p.images || "[]").length; return n > 1 ? ` (${n} photos)` : ""; } catch { return ""; } })()}</small></button>` : ''}
@@ -391,6 +391,13 @@
       <details class="panel" style="margin-bottom:18px"><summary style="cursor:pointer;display:flex;align-items:center;gap:10px"><h3 style="margin:0">Settings</h3><span class="dim" style="font-size:13px">schedule, platforms, branding, voice</span></summary><form id="so-set" style="margin-top:16px">
         <label class="check" style="margin-bottom:12px"><span class="switch"><input type="checkbox" id="so-on" ${s.social_enabled !== '0' ? 'checked' : ''}><i></i></span>Write a new week of posts when the queue runs low</label>
         <div style="display:flex;flex-wrap:wrap;gap:12px 18px;margin-bottom:12px">${['x', 'linkedin', 'facebook', 'instagram', 'pinterest', 'tiktok'].map(p => `<label class="check" style="font-size:13px"><input type="checkbox" data-plat="${p}" ${on.includes(p) ? 'checked' : ''} style="accent-color:var(--accent)">${NAME[p]}</label>`).join('')}</div>
+        <h4 style="margin:6px 0 8px;font-weight:500">Text-only tips (X and LinkedIn)</h4>
+        <label class="check" style="margin:4px 0 6px"><span class="switch"><input type="checkbox" id="so-text" ${s.social_text === '1' ? 'checked' : ''}><i></i></span>Post text-only tips through the day</label>
+        <small class="dim" style="display:block;margin:0 0 10px;font-size:12px">Tips, tricks, "did you know", how-tos, "3 ways to", "don't do X until": each one a hook, one key point and a takeaway, no pictures. Claude checks the web every few days for fresh material. Replaces the branding and evening posts. Product posts keep their cover, with the link in the first reply on X and the first comment on LinkedIn.</small>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px">
+          <label class="field" style="margin:0;flex:1;min-width:160px"><span>X posts a day</span><select class="input" id="so-xday">${[1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16].map(n => `<option value="${n}" ${String(s.social_x_per_day ?? 12) === String(n) ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+          <label class="field" style="margin:0;flex:1;min-width:160px"><span>LinkedIn posts a day</span><select class="input" id="so-liday">${[1, 2, 3, 4, 5, 6].map(n => `<option value="${n}" ${String(s.social_li_per_day ?? 5) === String(n) ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        </div>
         <label class="field"><span>Post at (Nigeria time)</span><select class="input" id="so-hour">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${String(s.social_hour || 10) === String(h) ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select><small>Product posts. X first, then LinkedIn, Facebook, Instagram and Pinterest ten minutes apart.</small></label>
         <label class="check" style="margin:4px 0 8px"><span class="switch"><input type="checkbox" id="so-eve" ${s.social_evening !== '0' ? 'checked' : ''}><i></i></span>Evening posts too: research questions and helpful tips</label>
         <label class="field"><span>Evening posts per week</span><select class="input" id="so-eve-days">${[1, 2, 3, 4, 5, 6, 7].map(n => `<option value="${n}" ${String(s.social_evening_days ?? 5) === String(n) ? 'selected' : ''}>${n === 7 ? 'Every day' : n + ' days a week'}</option>`).join('')}</select><small>Which days changes at random each week, so the feed doesn't feel scheduled.</small></label>
@@ -416,7 +423,7 @@
         <button class="btn btn-primary btn-sm" id="so-save" type="button">Save settings</button>
       </form></details>
       <div class="box-head" style="padding:0 0 10px"><h3 style="font-size:18px">Coming up</h3></div>
-      ${queue.length ? Object.entries(byDay).map(([day, posts]) => `<h4 style="margin:18px 0 10px;font-weight:500">${new Date(day + 'T12:00:00Z').toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })} <span class="dim" style="font-weight:400">· ${esc(posts[0].product || '')}</span></h4>
+      ${queue.length ? Object.entries(byDay).map(([day, posts]) => `<h4 style="margin:18px 0 10px;font-weight:500">${new Date(day + 'T12:00:00Z').toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })} <span class="dim" style="font-weight:400">· ${esc(posts.find(p => p.product)?.product || (posts.some(p => p.kind === 'value') ? 'Tips' : ''))}</span>${posts.some(p => p.status === 'draft') ? ` <button class="btn btn-sm" data-approve-day="${day}" style="margin-left:8px">Approve ${posts.filter(p => p.status === 'draft').length} for this day</button>` : ''}</h4>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px">${posts.map(card).join('')}${tikCard(posts)}</div>`).join('')
         : `<div class="empty"><h3>No posts queued</h3><p>${Object.keys(d.accounts).length && d.ready.ai ? 'Press "Write next week\'s posts", or wait: a new week is written automatically when the queue runs low.' : 'Connect an account and add the API key, then the first week is written automatically.'}</p></div>`}
       `);
@@ -435,6 +442,7 @@
         social_evening: $('#so-eve').checked ? '1' : '0', social_evening_hour: $('#so-eve-hour').value, social_evening_days: $('#so-eve-days').value,
         social_brand: $('#so-brand').checked ? '1' : '0', social_product_days: $$('[data-pday]').filter(i => i.checked).map(i => i.dataset.pday).join(','),
         social_brand_hooks: $('#so-hooks').value, social_brand_story: $('#so-story').value, social_brand_cta: $('#so-cta').value, social_brand_voice: $('#so-bvoice').value,
+        social_text: $('#so-text').checked ? '1' : '0', social_x_per_day: $('#so-xday').value, social_li_per_day: $('#so-liday').value,
         social_reels: $('#so-reels').checked ? '1' : '0', social_reviews: $('#so-reviews').checked ? '1' : '0', social_report: $('#so-report').checked ? '1' : '0',
         social_platforms: $$('[data-plat]').filter(i => i.checked).map(i => i.dataset.plat).join(','),
         social_gumroad_links: JSON.stringify(Object.fromEntries($$('[data-gum]').map(i => [i.dataset.gum, i.value.trim()]).filter(([, v]) => v))),
@@ -527,6 +535,7 @@
       try { await navigator.clipboard.writeText(edited ?? tikCaptions[id] ?? ''); toast('Caption copied. Paste it in TikTok.'); }
       catch { modal(`<h3>TikTok caption</h3><textarea class="input" rows="10" style="margin-top:12px;font-size:13px">${esc(edited ?? tikCaptions[id] ?? '')}</textarea><div class="actions"><button class="btn btn-primary" data-close>Done</button></div>`); }
     }));
+    $$('[data-approve-day]').forEach(b => b.addEventListener('click', async () => { const r = await api('/api/admin/social/approve-all', { method: 'POST', body: { day: b.dataset.approveDay } }); toast(`Approved ${plural(r.approved, 'post')}`); social(); }));
     $('#so-all')?.addEventListener('click', async () => { const r = await api('/api/admin/social/approve-all', { method: 'POST' }); toast(`Approved ${plural(r.approved, 'post')}`); social(); });
     $$('[data-post]').forEach(c => {
       const id = c.dataset.post, ta = $(`[data-text="${id}"]`, c);

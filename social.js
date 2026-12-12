@@ -58,6 +58,7 @@ module.exports = function setupSocial({ DATA_DIR, COVERS_DIR, PUBLIC_DIR, app, a
   const enabledPlatforms = s => String(s.social_platforms || '').split(',').filter(p => PLATFORMS.includes(p));
   const connected = () => all('SELECT platform FROM social_accounts').map(r => r.platform);
   const activePlatforms = s => enabledPlatforms(s).filter(p => connected().includes(p));
+  const textMode = s => s.social_text === '1'; // text-only tips on X and LinkedIn (fillValue)
 
   async function http(url, opts = {}, what = 'request') {
     const res = await fetch(url, opts);
@@ -362,6 +363,10 @@ module.exports = function setupSocial({ DATA_DIR, COVERS_DIR, PUBLIC_DIR, app, a
       }
       const r = (await http('https://api.x.com/2/tweets', { method: 'POST', headers: { Authorization: `Bearer ${a.data.token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: post.text, ...(media.length ? { media: { media_ids: media } } : {}) }) }, 'X post')).data;
+      if (post.kind === 'product' && post.link && textMode(getSettings())) {
+        await http('https://api.x.com/2/tweets', { method: 'POST', headers: { Authorization: `Bearer ${a.data.token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: `Get it here: ${post.link}`, reply: { in_reply_to_tweet_id: r.data.id } }) }, 'X link reply').catch(e => console.error(`X link reply for post ${post.id} failed:`, e.message));
+      }
       return { url: `https://x.com/${a.data.username}/status/${r.data.id}`, id: r.data.id };
     }
     if (post.platform === 'tiktok') {
@@ -433,6 +438,10 @@ module.exports = function setupSocial({ DATA_DIR, COVERS_DIR, PUBLIC_DIR, app, a
         lifecycleState: 'PUBLISHED', isReshareDisabledByAuthor: false,
       }) }, 'LinkedIn post');
       const urn = res.headers.get('x-restli-id');
+      if (urn && post.kind === 'product' && post.link && textMode(getSettings())) {
+        await http(`https://api.linkedin.com/rest/socialActions/${encodeURIComponent(urn)}/comments`, { method: 'POST', headers: h,
+          body: JSON.stringify({ actor: a.data.person, object: urn, message: { text: `Get it here: ${post.link}` } }) }, 'LinkedIn link comment').catch(e => console.error(`LinkedIn link comment for post ${post.id} failed:`, e.message));
+      }
       return urn ? `https://www.linkedin.com/feed/update/${urn}/` : 'https://www.linkedin.com/feed/';
     }
     throw new Error('Unknown platform.');
@@ -508,8 +517,9 @@ module.exports = function setupSocial({ DATA_DIR, COVERS_DIR, PUBLIC_DIR, app, a
 About the store and its voice: ${s.social_voice}
 
 For each day you get one product. Write one post per platform about it, each in that platform's own style:
-- x: under 230 characters. Punchy and conversational, one idea. No hashtags. No link (it is added after your text).
-- linkedin: 60 to 160 words, first person from the founder, professional and warm. Open with a line that earns the click, share a useful point drawn from the product, end by telling people to grab it from the Featured section on your profile. No hashtags. No link.
+${textMode(s) ? `- x: under 250 characters. A hook, one useful point drawn from the product, then a last line saying the link is in the reply (e.g. "Link in the reply."). Short lines. No hashtags. No link.
+- linkedin: 90 to 200 words, first person from the founder. Hook on the first line, then short lines with white space between them, one useful point drawn from the product, and a last line saying the link is in the first comment. No hashtags. No link.` : `- x: under 230 characters. Punchy and conversational, one idea. No hashtags. No link (it is added after your text).
+- linkedin: 60 to 160 words, first person from the founder, professional and warm. Open with a line that earns the click, share a useful point drawn from the product, end by telling people to grab it from the Featured section on your profile. No hashtags. No link.`}
 - facebook: 40 to 110 words, friendly and plain, a few emoji at most. No hashtags. No link (it is added after your text).
 - instagram: 60 to 150 words, a strong first line, short paragraphs, end with "Link in bio" and 5 to 8 relevant hashtags. No links.
 - pinterest_title: up to 90 characters, search-friendly, says what it is and who it helps.
@@ -566,6 +576,7 @@ Rules, because these posts must never mislead anyone:
   function finalText(platform, text, p) {
     const t = platform === 'instagram' ? String(text || '').trim() : stripTags(text || '');
     if (!p) return platform === 'x' ? t.slice(0, 280) : t;
+    if (textMode(getSettings()) && (platform === 'x' || platform === 'linkedin')) { const c = t.replace(/\s*https?:\/\/\S+/g, '').trim(); return platform === 'x' ? c.slice(0, 280) : c; }
     if (platform === 'x') return fitX(t);
     if (platform === 'instagram') return t.slice(0, 2150);
     if (platform === 'tiktok') return t.slice(0, 2200);
@@ -758,7 +769,7 @@ Keep exactly to what the existing post says. Plain English, no markdown.`;
   async function fillEvenings() {
     const s = getSettings();
     const platforms = activePlatforms(s);
-    if (s.social_evening === '0' || !platforms.length) return 0;
+    if (s.social_evening === '0' || textMode(s) || !platforms.length) return 0;
     const hour = Math.min(Math.max(Number(s.social_evening_hour) || 19, 0), 23);
     const morningHour = Math.min(Math.max(Number(s.social_hour) || 10, 0), 23);
     const days = all(`SELECT substr(scheduled_at, 1, 10) AS day, MIN(product_id) AS product_id FROM social_posts
@@ -1041,13 +1052,13 @@ Rules: never claim results you weren't given, never promise jobs, clients or inc
       if (!force && start > new Date(Date.now() + 3 * 864e5)) return { created: 0 }; // 3+ days still queued
       // The week: product posts on the product days, LinkedIn-branding posts on the others.
       const week = Array.from({ length: 7 }, (_, i) => new Date(start.getTime() + i * 864e5));
-      const brandOn = s.social_brand !== '0';
+      const brandOn = s.social_brand !== '0' || textMode(s);
       const productDates = week.filter(d => !brandOn || isProductDay(d.toISOString().slice(0, 10), s));
       const products = pickProducts(productDates.length);
       if (productDates.length && !products.length) throw new Error('Publish some products first.');
       const days = products.map((product, i) => ({ product, date: productDates[i] }));
       const posts = days.length ? await writePosts(days, s) : [];
-      let created = brandOn ? await queueBrand(brandPlan(week.filter(d => !productDates.includes(d)).map(d => d.toISOString().slice(0, 10)), s), 'morning', s) : 0;
+      let created = brandOn && !textMode(s) ? await queueBrand(brandPlan(week.filter(d => !productDates.includes(d)).map(d => d.toISOString().slice(0, 10)), s), 'morning', s) : 0;
       for (const d of posts) {
         const day = days[d.day - 1]; if (!day) continue;
         for (const platform of platforms) {
@@ -1062,6 +1073,7 @@ Rules: never claim results you weren't given, never promise jobs, clients or inc
         }
       }
       created += await fillEvenings().catch(e => { console.error('Evening posts:', e.message); return 0; });
+      created += await fillValue().catch(e => { console.error('Tips:', e.message); return 0; });
       created += await fillPins().catch(e => { console.error('Pinterest pins:', e.message); return 0; });
       if (created && mailer.enabled) {
         await mailer.sendOwnerNote({
@@ -1138,6 +1150,180 @@ Only describe what the product details say. No hashtags, no links, no website na
     }
     return created;
   }
+
+  // ---------- text-only tips (X and LinkedIn) ----------
+  // When social_text is on, the feed is text: tips, tricks, "did you know", how-tos, "N ways to", "don't do X until".
+  // Every post is one hook, one key point and one takeaway. X gets social_x_per_day posts a day and LinkedIn
+  // social_li_per_day, spread from early morning to late evening. On product days the product post (with its cover)
+  // takes one of those slots, and its link goes in the first reply (X) or first comment (LinkedIn), not in the post.
+  // Once every few days Claude searches the web for fresh, accurate material so the posts don't repeat themselves.
+  const perDay = (s, platform) => Math.min(Math.max(Number(platform === 'x' ? s.social_x_per_day ?? 12 : s.social_li_per_day ?? 5) || 0, 0), 24);
+  const VALUE_PILLARS = [
+    'LinkedIn profile: banner, headline, About, Featured, photo',
+    'personal branding and positioning (saying what you do, who you help and how)',
+    'writing LinkedIn and X posts that get read: hooks, formatting, consistency',
+    'design basics anyone can use: colour, fonts, spacing, layout, contrast',
+    'Canva and design tools: shortcuts, hidden features, time savers',
+    'freelancing: finding clients, pricing, proposals, working with clients',
+    'job search and career: CVs, recruiters, interviews, standing out',
+    'AI and productivity tools for creatives and small businesses',
+    'small business and side income from design and digital products',
+  ];
+  const VALUE_FORMATS = [
+    { name: 'did you know', how: 'Open with "Did you know" and a little-known fact or feature, then what to do with it.' },
+    { name: 'how to', how: 'Open with the result the reader wants ("This is how you ..."), then the method in a few short steps.' },
+    { name: 'N ways', how: 'Open with a number ("3 ways to ...", "5 things ..."), then the list; short items.' },
+    { name: "don't until", how: 'Open with "Don\'t ... until you ..." (e.g. "Don\'t post your banner until you check this"), then the check.' },
+    { name: 'stop doing', how: 'Open with "Stop ..." naming a common habit, then what to do instead and why.' },
+    { name: 'quick trick', how: 'One small, specific trick or shortcut someone can try in under a minute.' },
+    { name: 'common mistake', how: 'Name a common mistake, show why it hurts, give the fix.' },
+    { name: 'before and after', how: 'Show a weak version and a stronger version side by side in words (e.g. a headline before/after).' },
+    { name: 'checklist', how: 'A short checklist to run before doing something (posting, sending a proposal, applying).' },
+    { name: 'if you are', how: 'Open with "If you\'re a [specific reader] ...", then the one thing they should do.' },
+    { name: 'the rule', how: 'One simple rule of thumb (e.g. "the 3-second rule for banners"), explained plainly.' },
+    { name: 'tool tip', how: 'One useful tool or feature, what it does and exactly how to use it.' },
+  ];
+  // Evenly spread slot times (minutes after midnight, Nigeria time), with a few minutes' wobble per day so the feed
+  // doesn't look scheduled.
+  function valueTimes(day, platform, n) {
+    const first = platform === 'x' ? 6 * 60 + 45 : 7 * 60 + 30, last = platform === 'x' ? 22 * 60 + 15 : 19 * 60;
+    return Array.from({ length: n }, (_, i) => {
+      const base = n === 1 ? first : first + Math.round(i * (last - first) / (n - 1));
+      const h = parseInt(crypto.createHash('sha1').update(`${day}:${platform}:${i}`).digest('hex').slice(0, 4), 16);
+      return base + (h % 15) - 7;
+    });
+  }
+  // A fresh set of notes from the web, kept for 3 days. Plain text (web search can't be combined with structured output).
+  async function valueResearch(s, recent) {
+    const at = Number(s.social_research_at || 0);
+    if (s.social_research && Date.now() - at < 3 * 864e5) return s.social_research;
+    try {
+      const client = new (Anthropic.default || Anthropic)();
+      const tools = [{ type: 'web_search_20260318', name: 'web_search', max_uses: 8 }];
+      const messages = [{ role: 'user', content: `Research material for short educational social posts by a designer and LinkedIn brand strategist. Audience: freelancers, job seekers, founders, coaches, creators, designers and small business owners.
+
+Search the web for current, accurate and genuinely useful material across these topics:
+${VALUE_PILLARS.map(p => '- ' + p).join('\n')}
+
+Prefer official help pages (LinkedIn, Canva, X, Google), respected publications and practitioners, and anything new in the last few months (new features, changed limits, new tools). Avoid generic advice everyone has seen.
+
+Return about 40 items as a plain list, grouped by topic. Each item: one or two sentences with the specific insight, number, feature or step, then the source site in brackets. Only include facts you found in a source; mark general advice as (advice). No intro or closing text.
+
+Already covered recently, so skip these angles:
+${recent.slice(0, 40).map(t => '- ' + t).join('\n') || '(nothing yet)'}` }];
+      let res;
+      for (let i = 0; i < 5; i++) {
+        res = await client.beta.messages.create({ model: MODEL, max_tokens: 16000, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
+          output_config: { effort: 'medium' }, tools, messages });
+        if (res.stop_reason !== 'pause_turn') break;
+        messages.push({ role: 'assistant', content: res.content });
+      }
+      if (res.stop_reason === 'refusal' || res.stop_reason === 'pause_turn') throw new Error(`research stopped (${res.stop_reason})`);
+      const notes = res.content.filter(b => b.type === 'text').map(b => b.text).join('').trim().slice(0, 20000);
+      if (notes.length < 200) throw new Error('research came back empty');
+      run("INSERT INTO settings (key, value) VALUES ('social_research', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", notes);
+      run("INSERT INTO settings (key, value) VALUES ('social_research_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", String(Date.now()));
+      console.log(`Social: fresh research notes (${notes.length} characters)`);
+      return notes;
+    } catch (e) {
+      console.error('Social research skipped:', e.message);
+      return s.social_research || '';
+    }
+  }
+  const VALUE_SCHEMA = {
+    type: 'object', additionalProperties: false, required: ['posts'],
+    properties: { posts: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['n', 'text'],
+      properties: { n: { type: 'integer' }, text: { type: 'string' } } } } },
+  };
+  async function writeValue(day, slots, s, notes, recent) {
+    const brief = slots.map((x, i) => ({ n: i + 1, platform: x.platform === 'x' ? 'X' : 'LinkedIn', topic: x.pillar, format: x.format.name, format_how: x.format.how }));
+    const system = `You write short educational posts for the personal X and LinkedIn accounts of Francis Adediran, a designer and LinkedIn brand strategist (founder of Carsin Studio and the Carsin Store).
+${String(s.social_brand_voice || '').trim() ? `About him and his voice: ${s.social_brand_voice}\n` : ''}${String(s.social_voice || '').trim() ? `Brand voice: ${s.social_voice}\n` : ''}
+WHAT THESE POSTS ARE: tips, tricks, "did you know" facts, how-tos, "N ways to", "don't do X until you", common mistakes. Pure value, no selling. No hot takes or contrarian opinions.
+
+EVERY POST HAS THREE PARTS:
+1. A hook: the first line stops the scroll and makes one clear promise.
+2. One key point: a single idea, explained concretely (what to do, where to click, what to write). Never two ideas in one post.
+3. A takeaway: the last line is the thing to remember or do today.
+
+SOUND LIKE A PERSON, NOT A TEMPLATE:
+- Plain, warm, confident English, first person where it fits ("I", "my clients"), talking to "you".
+- Vary sentence length and openings. No two posts in this batch may open with the same words or the same structure; the batch should read like a varied feed, not a series.
+- Same voice and tone across all of them: practical, friendly, a designer who knows the work.
+- Never use: em dashes, "game-changer", "unlock", "level up", "delve", "elevate", "in today's world", "here's the thing", "let that sink in", "pro tip:", rhetorical "The result?" setups, or emoji strings. At most one emoji in a post, usually none.
+- No markdown, no asterisks, no hashtags, no links, no mentions of products or the store.
+
+FACTS: use the research notes below for facts, numbers and features. Never invent statistics, studies, quotes or results. If the notes don't support a fact, give it as advice instead. Don't promise jobs, clients or income.
+
+PLATFORMS:
+- X: under 260 characters. Hook, point and takeaway in 2 to 5 short lines, separated by line breaks. Lists use "-" or numbers on their own lines.
+- LinkedIn: 90 to 200 words. Hook on the first line, a blank line, then short lines and short paragraphs with white space between them, easy to skim on a phone. Lists use numbers or "→". End with the takeaway, or the takeaway and a short question that invites a comment.
+
+Each item gives the platform, the topic and the format to use. Write one post per item.
+
+RESEARCH NOTES:
+${notes || '(none: use well-known, accurate practice)'}
+
+RECENT OPENINGS (don't repeat these ideas or first lines):
+${recent.slice(0, 80).map(t => '- ' + t).join('\n') || '(none yet)'}`;
+    return claudeJson(system, `Posts for ${day}:\n${JSON.stringify(brief, null, 1)}`, VALUE_SCHEMA);
+  }
+  async function fillValue({ maxDays = 8 } = {}) {
+    const s = getSettings();
+    if (!textMode(s) || !configured.ai()) return 0;
+    const platforms = activePlatforms(s).filter(p => p === 'x' || p === 'linkedin');
+    if (!platforms.length) return 0;
+    const hour = Math.min(Math.max(Number(s.social_hour) || 10, 0), 23);
+    let created = 0, notes = null, counter = one("SELECT COUNT(*) AS n FROM social_posts WHERE kind = 'value'").n;
+    for (let i = 0; i < maxDays; i++) {
+      const day = new Date(Date.now() + 3600e3 + i * 864e5).toISOString().slice(0, 10); // Nigeria date
+      if (/^\d{4}-\d{2}-\d{2}$/.test(s.social_text_from || '') && day < s.social_text_from) continue; // tips start on this date
+      const slots = [];
+      for (const platform of platforms) {
+        let times = valueTimes(day, platform, perDay(s, platform));
+        if (isProductDay(day, s)) { // the product post takes the slot nearest its time
+          const pt = hour * 60 + STAGGER[platform];
+          const k = times.reduce((b, t, j) => (Math.abs(t - pt) < Math.abs(times[b] - pt) ? j : b), 0);
+          times = times.map((t, j) => (j === k ? null : t));
+        }
+        times.forEach((t, j) => {
+          if (t == null) return;
+          const at = new Date(day + 'T00:00:00Z'); at.setUTCMinutes(t - 60); // WAT is UTC+1
+          if (at < new Date(Date.now() + 20 * 60e3)) return;
+          const slot = `t${j + 1}`;
+          if (one('SELECT 1 FROM social_posts WHERE platform = ? AND slot = ? AND substr(scheduled_at, 1, 10) = ?', platform, slot, sqlTime(at).slice(0, 10))) return;
+          slots.push({ platform, slot, at });
+        });
+      }
+      if (!slots.length) continue;
+      // Spread topics and formats: each platform walks the lists at its own pace, so X and LinkedIn differ on the same day.
+      slots.forEach((x, j) => {
+        const n = counter + j;
+        x.pillar = VALUE_PILLARS[(n * 5 + (x.platform === 'x' ? 0 : 3)) % VALUE_PILLARS.length];
+        x.format = VALUE_FORMATS[(n * 7 + (x.platform === 'x' ? 0 : 5)) % VALUE_FORMATS.length];
+      });
+      const recent = all("SELECT text FROM social_posts WHERE kind = 'value' ORDER BY scheduled_at DESC LIMIT 80").map(r => String(r.text).split('\n')[0].slice(0, 120));
+      if (notes == null) notes = await valueResearch(s, recent);
+      const posts = await writeValue(day, slots, s, notes, recent);
+      for (const e of posts) {
+        const x = slots[e.n - 1]; if (!x) continue;
+        let text = stripTags(String(e.text || '')).replace(/\s*https?:\/\/\S+/g, '').replace(/\s—\s/g, ', ').replace(/—/g, ', ').trim();
+        if (!text) continue;
+        if (x.platform === 'x' && xLength(text) > 280) text = text.slice(0, 279).replace(/\s+\S*$/, '') + '…';
+        run(`INSERT INTO social_posts (platform, product_id, text, image_url, link, scheduled_at, slot, kind, ref) VALUES (?, NULL, ?, NULL, NULL, ?, ?, 'value', ?)`,
+          x.platform, text, sqlTime(x.at), x.slot, `${x.format.name} · ${x.pillar.split(/[:(]/)[0].trim()}`);
+        created++;
+      }
+      counter += slots.length;
+    }
+    return created;
+  }
+  admin.post('/social/value', wrap(async (_req, res) => {
+    if (!configured.ai()) return bad(res, 'Add ANTHROPIC_API_KEY in Railway first.');
+    if (generating) return bad(res, 'Already writing posts. Give it a minute.');
+    generating = true;
+    try { res.json({ created: await fillValue() }); } catch (e) { bad(res, e.message); } finally { generating = false; }
+  }));
 
   // ---------- schedule upkeep ----------
   // Evening posts go out on a set number of days a week (5 by default); which days rotates at random each week
@@ -1235,6 +1421,7 @@ Only describe what the product details say. No hashtags, no links, no website na
         const n = await fillEvenings(); if (n) console.log(`Social: wrote ${n} evening posts`);
         const m = await fillMornings(); if (m) console.log(`Social: wrote ${m} morning posts for newly connected accounts`);
         const pn = await fillPins(); if (pn) console.log(`Social: wrote ${pn} Pinterest pins`);
+        const vn = await fillValue(); if (vn) console.log(`Social: wrote ${vn} tips`);
         const c = await cardify(); if (c) console.log(`Social: added cards to ${c} posts`);
       } finally { generating = false; }
     }
@@ -1254,7 +1441,7 @@ Only describe what the product details say. No hashtags, no links, no website na
       accounts,
       settings: { social_enabled: s.social_enabled, social_hour: s.social_hour, social_platforms: s.social_platforms, social_voice: s.social_voice,
         social_evening: s.social_evening, social_evening_hour: s.social_evening_hour, social_evening_days: s.social_evening_days, social_reels: s.social_reels, social_reviews: s.social_reviews, social_report: s.social_report,
-        social_brand: s.social_brand, social_product_days: s.social_product_days, social_brand_voice: s.social_brand_voice, social_brand_story: s.social_brand_story, social_brand_cta: s.social_brand_cta, social_brand_hooks: s.social_brand_hooks, social_gumroad_links: JSON.stringify(gumroadLinks(s)) },
+        social_brand: s.social_brand, social_product_days: s.social_product_days, social_brand_voice: s.social_brand_voice, social_brand_story: s.social_brand_story, social_brand_cta: s.social_brand_cta, social_brand_hooks: s.social_brand_hooks, social_gumroad_links: JSON.stringify(gumroadLinks(s)), social_text: s.social_text, social_x_per_day: s.social_x_per_day, social_li_per_day: s.social_li_per_day },
       products: all('SELECT id, slug, title FROM products WHERE published = 1 ORDER BY title'),
       queue: all(`SELECT sp.*, p.title AS product FROM social_posts sp LEFT JOIN products p ON p.id = sp.product_id
         WHERE sp.status IN ('draft', 'approved', 'posting', 'failed') AND sp.scheduled_at >= datetime('now', '-2 days') ORDER BY sp.scheduled_at, sp.platform`),
@@ -1275,8 +1462,10 @@ Only describe what the product details say. No hashtags, no links, no website na
     run('UPDATE social_posts SET text = ?, title = ?, status = ?, error = NULL WHERE id = ?', text, title, status, post.id);
     res.json({ ok: true });
   });
-  admin.post('/social/approve-all', (_req, res) => {
-    const n = run("UPDATE social_posts SET status = 'approved' WHERE status = 'draft' AND scheduled_at > datetime('now')").changes;
+  admin.post('/social/approve-all', (req, res) => {
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body?.day || '')) ? req.body.day : null;
+    const n = day ? run("UPDATE social_posts SET status = 'approved' WHERE status = 'draft' AND scheduled_at > datetime('now') AND substr(scheduled_at, 1, 10) = ?", day).changes
+      : run("UPDATE social_posts SET status = 'approved' WHERE status = 'draft' AND scheduled_at > datetime('now')").changes;
     res.json({ ok: true, approved: Number(n) });
   });
   admin.post('/social/posts/:id/publish', wrap(async (req, res) => {
@@ -1303,9 +1492,15 @@ Only describe what the product details say. No hashtags, no links, no website na
     try {
       if (!configured.ai()) throw new Error('Add ANTHROPIC_API_KEY in Railway first.');
       if (generating) throw new Error('Already writing posts. Give it a minute.');
+      if (textMode(getSettings())) { // product posts for the coming product days (if not queued yet), then the tips
+        const r = await generateWeek();
+        generating = true;
+        try { r.created += await fillValue(); } finally { generating = false; }
+        return res.json(r);
+      }
       generating = true;
       let evenings = 0;
-      try { evenings = await fillEvenings(); evenings += await fillMornings(); evenings += await fillPins(); } finally { generating = false; }
+      try { evenings = await fillEvenings(); evenings += await fillMornings(); evenings += await fillPins(); evenings += await fillValue(); } finally { generating = false; }
       if (evenings) return res.json({ created: evenings, evenings: true });
       res.json(await generateWeek({ force: true }));
     } catch (e) { bad(res, e.message); }
