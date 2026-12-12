@@ -1247,7 +1247,7 @@ EVERY POST HAS THREE PARTS:
 3. A takeaway: the last line is the thing to remember or do today.
 
 SOUND LIKE A PERSON, NOT A TEMPLATE:
-- Plain, warm, confident English, first person where it fits ("I", "my clients"), talking to "you".
+- Plain, warm, confident English, talking to "you". First person only for habits and advice ("I always check...", "What I tell clients:"); never invent personal stories, past events, clients, results or numbers about him.
 - Vary sentence length and openings. No two posts in this batch may open with the same words or the same structure; the batch should read like a varied feed, not a series.
 - Same voice and tone across all of them: practical, friendly, a designer who knows the work.
 - Never use: em dashes, "game-changer", "unlock", "level up", "delve", "elevate", "in today's world", "here's the thing", "let that sink in", "pro tip:", rhetorical "The result?" setups, or emoji strings. At most one emoji in a post, usually none.
