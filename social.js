@@ -1159,15 +1159,15 @@ Only describe what the product details say. No hashtags, no links, no website na
   // Once every few days Claude searches the web for fresh, accurate material so the posts don't repeat themselves.
   const perDay = (s, platform) => Math.min(Math.max(Number(platform === 'x' ? s.social_x_per_day ?? 12 : s.social_li_per_day ?? 5) || 0, 0), 24);
   const VALUE_PILLARS = [
-    'LinkedIn profile: banner, headline, About, Featured, photo',
-    'personal branding and positioning (saying what you do, who you help and how)',
-    'writing LinkedIn and X posts that get read: hooks, formatting, consistency',
-    'design basics anyone can use: colour, fonts, spacing, layout, contrast',
-    'Canva and design tools: shortcuts, hidden features, time savers',
-    'freelancing: finding clients, pricing, proposals, working with clients',
-    'job search and career: CVs, recruiters, interviews, standing out',
-    'AI and productivity tools for creatives and small businesses',
-    'small business and side income from design and digital products',
+    'LinkedIn banner: what it should say, size and safe areas, mobile cropping, banner mistakes',
+    'LinkedIn headline: saying what you do, who you help and the result, keywords for search',
+    'LinkedIn Featured section: what to pin, order, covers, turning visitors into enquiries',
+    'LinkedIn About section: first lines, structure, proof, call to action',
+    'LinkedIn profile photo, custom URL, Creator mode, settings and little-known profile features',
+    'positioning on LinkedIn: a niche, a clear promise, standing out from others in your field',
+    'personal branding on LinkedIn: consistency between profile, posts and visuals, being remembered',
+    'LinkedIn profile for job seekers: what recruiters see first, search visibility, Open to Work',
+    'LinkedIn profile for founders, coaches and freelancers: turning profile views into calls and clients',
   ];
   const VALUE_FORMATS = [
     { name: 'did you know', how: 'Open with "Did you know" and a little-known fact or feature, then what to do with it.' },
@@ -1181,7 +1181,9 @@ Only describe what the product details say. No hashtags, no links, no website na
     { name: 'checklist', how: 'A short checklist to run before doing something (posting, sending a proposal, applying).' },
     { name: 'if you are', how: 'Open with "If you\'re a [specific reader] ...", then the one thing they should do.' },
     { name: 'the rule', how: 'One simple rule of thumb (e.g. "the 3-second rule for banners"), explained plainly.' },
-    { name: 'tool tip', how: 'One useful tool or feature, what it does and exactly how to use it.' },
+    { name: 'do this, get that', how: 'Open with the change and what it leads to ("Put who you help in your headline and visitors know in 2 seconds if you are for them"). Describe the outcome in plain terms; never invent numbers or results.' },
+    { name: 'authority breakdown', how: 'Francis as the expert: what he looks at first on a LinkedIn profile, how he would fix a weak headline or banner, his method for a strong profile, step by step. Confident and specific; no invented clients, stories or results.' },
+    { name: 'profile audit', how: 'Walk through one part of a profile the way a brand strategist audits it: what to check, what usually goes wrong, the fix.' },
   ];
   // Evenly spread slot times (minutes after midnight, Nigeria time), with a few minutes' wobble per day so the feed
   // doesn't look scheduled.
@@ -1200,12 +1202,12 @@ Only describe what the product details say. No hashtags, no links, no website na
     try {
       const client = new (Anthropic.default || Anthropic)();
       const tools = [{ type: 'web_search_20260318', name: 'web_search', max_uses: 8 }];
-      const messages = [{ role: 'user', content: `Research material for short educational social posts by a designer and LinkedIn brand strategist. Audience: freelancers, job seekers, founders, coaches, creators, designers and small business owners.
+      const messages = [{ role: 'user', content: `Research material for short educational posts by a LinkedIn brand strategist, ONLY about optimising LinkedIn profiles and personal branding on LinkedIn. Audience: founders, coaches, freelancers, creators and job seekers.
 
 Search the web for current, accurate and genuinely useful material across these topics:
 ${VALUE_PILLARS.map(p => '- ' + p).join('\n')}
 
-Prefer official help pages (LinkedIn, Canva, X, Google), respected publications and practitioners, and anything new in the last few months (new features, changed limits, new tools). Avoid generic advice everyone has seen.
+Prefer LinkedIn's official help pages and announcements, respected publications and practitioners, and anything new in the last few months (new features, changed limits, new tools). Avoid generic advice everyone has seen.
 
 Return about 40 items as a plain list, grouped by topic. Each item: one or two sentences with the specific insight, number, feature or step, then the source site in brackets. Only include facts you found in a source; mark general advice as (advice). No intro or closing text.
 
@@ -1239,7 +1241,7 @@ ${recent.slice(0, 40).map(t => '- ' + t).join('\n') || '(nothing yet)'}` }];
     const brief = slots.map((x, i) => ({ n: i + 1, platform: x.platform === 'x' ? 'X' : 'LinkedIn', topic: x.pillar, format: x.format.name, format_how: x.format.how }));
     const system = `You write short educational posts for the personal X and LinkedIn accounts of Francis Adediran, a designer and LinkedIn brand strategist (founder of Carsin Studio and the Carsin Store).
 ${String(s.social_brand_voice || '').trim() ? `About him and his voice: ${s.social_brand_voice}\n` : ''}${String(s.social_voice || '').trim() ? `Brand voice: ${s.social_voice}\n` : ''}
-WHAT THESE POSTS ARE: tips, tricks, "did you know" facts, how-tos, "N ways to", "don't do X until you", common mistakes. Pure value, no selling. No hot takes or contrarian opinions.
+WHAT THESE POSTS ARE: ONLY LinkedIn profile optimisation and LinkedIn branding: banner, headline, Featured section, About, photo, positioning, personal brand on LinkedIn. Never Canva, general design, freelancing, AI tools or other topics. Tips, tricks, "did you know" facts, how-tos, "do it this way and you get this", "N ways to", "don't do X until you", common mistakes, and posts that show Francis as the authority on LinkedIn branding (his method, what he checks first, how he would fix something). Pure value, no selling. No hot takes or contrarian opinions.
 
 EVERY POST HAS THREE PARTS:
 1. A hook: the first line stops the scroll and makes one clear promise.
