@@ -1293,7 +1293,7 @@ ${recent.slice(0, 80).map(t => '- ' + t).join('\n') || '(none yet)'}`;
           const at = new Date(day + 'T00:00:00Z'); at.setUTCMinutes(t - 60); // WAT is UTC+1
           if (at < new Date(Date.now() + 20 * 60e3)) return;
           const slot = `t${j + 1}`;
-          if (one('SELECT 1 FROM social_posts WHERE platform = ? AND slot = ? AND substr(scheduled_at, 1, 10) = ?', platform, slot, sqlTime(at).slice(0, 10))) return;
+          if (one("SELECT 1 FROM social_posts WHERE platform = ? AND slot = ? AND substr(scheduled_at, 1, 10) = ? AND status IN ('draft', 'approved', 'posting', 'posted', 'failed')", platform, slot, sqlTime(at).slice(0, 10))) return;
           slots.push({ platform, slot, at });
         });
       }
