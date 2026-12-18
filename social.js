@@ -1169,6 +1169,36 @@ Only describe what the product details say. No hashtags, no links, no website na
     'LinkedIn profile for job seekers: what recruiters see first, search visibility, Open to Work',
     'LinkedIn profile for founders, coaches and freelancers: turning profile views into calls and clients',
   ];
+  // Pitch posts for Carsin Studio: value first (a tip, a true story, free information), then the offer and carsinstudio.com.
+  const STUDIO_DEFAULT = `Carsin Studio (carsinstudio.com): LinkedIn profile branding, run by Francis. Rebuilds LinkedIn profiles so they attract leads: a positioned banner, Featured thumbnails and a sharp profile picture that help the right buyers trust your expertise and reach out first.
+For: founders, coaches, consultants, freelancers and experts whose business has outgrown their profile.
+Facts: 175+ LinkedIn profiles designed, 3+ years in LinkedIn branding, 300+ brands designed for, 145+ founders across 5 continents. Background in social media design and visual communication, including work with LinkedIn branding agencies in Canada, France and the UK. One designer start to finish: Francis writes the positioning and designs every visual himself.
+Process: 1. Find your position (target buyer, core offer, strongest proof). 2. Word your banner (who you help and why pick you, in one line). 3. Design (custom banner, Featured thumbnails, profile picture). 4. Refine and go live (revisions, final files).
+Packages (one-time, USD, pay securely on Contra):
+- Starter, $99: 1 banner concept, optimized profile picture (free AI option), 2 revisions, delivered in 48 hours. No Featured thumbnails.
+- Signature, $199, most popular: 2 banner concepts, optimized profile picture (free AI option), 2 to 3 Featured section thumbnails, 2 revisions, delivered in 48 hours.
+How to start: no calls, no meetings, just a 5-minute form. Questions answered on WhatsApp. First designs within 48 hours of sending details; final files after revisions, usually within a few days. Banner words come from the client's own answers. Content design (posts, carousels) available on request.
+Honest promise: no one can honestly promise clients. A rebuild removes the reasons people leave: unclear positioning, a generic banner, a weak profile picture and Featured links nobody clicks.
+Client words (quote exactly, with the name and title):
+- "Francis truly understands the business strategy required to convert. He was very communicative and transformed my profile into a real sales asset." Paolo Papandrea, Call Center Operations Specialist
+- "Francis turned years of supply chain work into one clear message. People now understand what I do at a glance." Victor Adediran, Supply Chain & Logistics Professional
+- "Very professional and sleek designs curated to my brand." Ramzi Dalloul, Founder, Mindlink Systems
+- "I trusted Francis with our brand and he treated it like his own. Mokalabs now looks as sharp on LinkedIn as the work we deliver." Mohammed K., Founder, Mokalabs
+- "My banner makes the offer obvious now. More DTC founders reach out first, and the leads arrive already warm." Hamza Malik, Creative Strategy & Meta Ads, Bsquare Media
+- "Clear updates at every step and no chasing on my side. Easy to work with, even for someone who does LinkedIn for a living." Pir Ali, LinkedIn Growth & Lead Generation
+- "Quick replies, and everything landed on time, exactly as promised. Our profile finally matches the quality of our campaigns." Lucas Becker, Influencer Campaigns, Hadeo
+- "I build LinkedIn profiles myself and I still recommend Francis. He treats positioning and design as one job." Nosa Green, LinkedIn Profile Strategist, Faryir`;
+  const studioInfo = s => String(s.social_studio_info || '').trim() || STUDIO_DEFAULT;
+  const pitchCount = (s, platform) => Math.min(Math.max(Number(platform === 'x' ? s.social_pitch_x ?? 2 : s.social_pitch_li ?? 1) || 0, 0), 6);
+  const PITCH_FORMATS = [
+    { name: 'tip then offer', how: 'Give one genuinely useful LinkedIn profile tip first (most of the post), then a short bridge: if you would rather have it done for you, that is what Carsin Studio does. Name one package and what it includes.' },
+    { name: 'free audit then offer', how: 'Teach a quick self-check of a profile (3 things to look at), then offer the rebuild for those who fail it, with the packages.' },
+    { name: 'client words then offer', how: 'Open with the problem, then quote ONE client testimonial exactly as given (with name and title), then what the rebuild includes and how to start.' },
+    { name: 'process then offer', how: 'Show how a rebuild works, step by step (position, word the banner, design, go live), then the packages and the 5-minute form.' },
+    { name: 'FAQ then offer', how: 'Answer one real question people ask (do we need a call? will it sound like me? will it bring clients?) honestly, using the facts given, then how to start.' },
+    { name: 'why profiles fail then offer', how: 'Explain why a strong expert loses leads on LinkedIn (unclear positioning, generic banner, weak photo, Featured nobody clicks), then the fix and the offer.' },
+    { name: 'package spotlight', how: 'Lead with who the Signature (or Starter) package is for and the problem it solves, then exactly what is in it, the price, delivery in 48 hours, no calls.' },
+  ];
   const VALUE_FORMATS = [
     { name: 'did you know', how: 'Open with "Did you know" and a little-known fact or feature, then what to do with it.' },
     { name: 'how to', how: 'Open with the result the reader wants ("This is how you ..."), then the method in a few short steps.' },
@@ -1238,7 +1268,8 @@ ${recent.slice(0, 40).map(t => '- ' + t).join('\n') || '(nothing yet)'}` }];
       properties: { n: { type: 'integer' }, text: { type: 'string' } } } } },
   };
   async function writeValue(day, slots, s, notes, recent) {
-    const brief = slots.map((x, i) => ({ n: i + 1, platform: x.platform === 'x' ? 'X' : 'LinkedIn', topic: x.pillar, format: x.format.name, format_how: x.format.how }));
+    const brief = slots.map((x, i) => ({ n: i + 1, platform: x.platform === 'x' ? 'X' : 'LinkedIn', kind: x.pitch ? 'pitch' : 'tip', topic: x.pillar, format: x.format.name, format_how: x.format.how }));
+    const pitching = slots.some(x => x.pitch);
     const system = `You write short educational posts for the personal X and LinkedIn accounts of Francis Adediran, a designer and LinkedIn brand strategist (founder of Carsin Studio and the Carsin Store).
 ${String(s.social_brand_voice || '').trim() ? `About him and his voice: ${s.social_brand_voice}\n` : ''}${String(s.social_voice || '').trim() ? `Brand voice: ${s.social_voice}\n` : ''}
 WHAT THESE POSTS ARE: ONLY LinkedIn profile optimisation and LinkedIn branding: banner, headline, Featured section, About, photo, positioning, personal brand on LinkedIn. Never Canva, general design, freelancing, AI tools or other topics. Tips, tricks, "did you know" facts, how-tos, "do it this way and you get this", "N ways to", "don't do X until you", common mistakes, and posts that show Francis as the authority on LinkedIn branding (his method, what he checks first, how he would fix something). Pure value, no selling. No hot takes or contrarian opinions.
@@ -1261,7 +1292,20 @@ PLATFORMS:
 - X: under 260 characters. Hook, point and takeaway in 2 to 5 short lines, separated by line breaks. Lists use "-" or numbers on their own lines.
 - LinkedIn: 90 to 200 words. Hook on the first line, a blank line, then short lines and short paragraphs with white space between them, easy to skim on a phone. Lists use numbers or "→". End with the takeaway, or the takeaway and a short question that invites a comment.
 
-Each item gives the platform, the topic and the format to use. Write one post per item.
+Each item gives the platform, the kind, the topic and the format to use. Write one post per item.
+${pitching ? `
+PITCH POSTS (kind "pitch"): these sell Francis's LinkedIn branding service, Carsin Studio. They are the exception to "no selling" and "no links":
+- Value first, always: most of the post is a real tip, free information, a true story or a client's words. Then a natural bridge to the offer. Never open with the offer or the price.
+- The main promise is a profile rebuilt to attract leads. Speak to founders, coaches, consultants and freelancers.
+- Use ONLY the facts below (numbers, packages, prices, process, testimonials). Quote testimonials word for word with the name and title given. Stories must come from these facts or from his true story facts; never invent clients, results or events.
+- Never promise clients or income; you may say a rebuild removes the reasons people leave.
+- End with a call to action that sends people to carsinstudio.com (write it exactly like that, no https). You may mention: no calls, a 5-minute form, first designs in 48 hours.
+- X pitch posts: under 270 characters including "carsinstudio.com". LinkedIn pitch posts: 120 to 220 words.
+- Vary the call to action between posts; don't end every pitch the same way.
+${String(s.social_brand_story || '').trim() ? `His true story facts: ${s.social_brand_story}\n` : ''}
+CARSIN STUDIO FACTS:
+${studioInfo(s)}
+` : ''}
 
 RESEARCH NOTES:
 ${notes || '(none: use well-known, accurate practice)'}
@@ -1294,15 +1338,21 @@ ${recent.slice(0, 80).map(t => '- ' + t).join('\n') || '(none yet)'}`;
           if (at < new Date(Date.now() + 20 * 60e3)) return;
           const slot = `t${j + 1}`;
           if (one("SELECT 1 FROM social_posts WHERE platform = ? AND slot = ? AND substr(scheduled_at, 1, 10) = ? AND status IN ('draft', 'approved', 'posting', 'posted', 'failed')", platform, slot, sqlTime(at).slice(0, 10))) return;
-          slots.push({ platform, slot, at });
+          slots.push({ platform, slot, at, j });
         });
+        // Pitch slots for this platform and day: chosen by a hash among the day's tip slots. Product days get one fewer.
+        const free = times.map((t, j) => (t == null ? null : j)).filter(j => j != null);
+        const k = Math.max(0, pitchCount(s, platform) - (isProductDay(day, s) ? 1 : 0));
+        const order = free.map(j => [j, crypto.createHash('sha1').update(`pitch:${day}:${platform}:${j}`).digest('hex')]).sort((a, b) => (a[1] < b[1] ? -1 : 1)).map(x => x[0]);
+        const pitchJs = new Set(order.slice(0, k));
+        for (const x of slots) if (x.platform === platform && pitchJs.has(x.j)) x.pitch = true;
       }
       if (!slots.length) continue;
       // Spread topics and formats: each platform walks the lists at its own pace, so X and LinkedIn differ on the same day.
       slots.forEach((x, j) => {
         const n = counter + j;
         x.pillar = VALUE_PILLARS[(n * 5 + (x.platform === 'x' ? 0 : 3)) % VALUE_PILLARS.length];
-        x.format = VALUE_FORMATS[(n * 7 + (x.platform === 'x' ? 0 : 5)) % VALUE_FORMATS.length];
+        x.format = x.pitch ? PITCH_FORMATS[(n * 3 + (x.platform === 'x' ? 0 : 2)) % PITCH_FORMATS.length] : VALUE_FORMATS[(n * 7 + (x.platform === 'x' ? 0 : 5)) % VALUE_FORMATS.length];
       });
       const recent = all("SELECT text FROM social_posts WHERE kind = 'value' ORDER BY scheduled_at DESC LIMIT 80").map(r => String(r.text).split('\n')[0].slice(0, 120));
       if (notes == null) notes = await valueResearch(s, recent);
@@ -1313,7 +1363,7 @@ ${recent.slice(0, 80).map(t => '- ' + t).join('\n') || '(none yet)'}`;
         if (!text) continue;
         if (x.platform === 'x' && xLength(text) > 280) text = text.slice(0, 279).replace(/\s+\S*$/, '') + '…';
         run(`INSERT INTO social_posts (platform, product_id, text, image_url, link, scheduled_at, slot, kind, ref) VALUES (?, NULL, ?, NULL, NULL, ?, ?, 'value', ?)`,
-          x.platform, text, sqlTime(x.at), x.slot, `${x.format.name} · ${x.pillar.split(/[:(]/)[0].trim()}`);
+          x.platform, text, sqlTime(x.at), x.slot, x.pitch ? `Pitch · ${x.format.name}` : `${x.format.name} · ${x.pillar.split(/[:(]/)[0].trim()}`);
         created++;
       }
       counter += slots.length;
@@ -1443,7 +1493,7 @@ ${recent.slice(0, 80).map(t => '- ' + t).join('\n') || '(none yet)'}`;
       accounts,
       settings: { social_enabled: s.social_enabled, social_hour: s.social_hour, social_platforms: s.social_platforms, social_voice: s.social_voice,
         social_evening: s.social_evening, social_evening_hour: s.social_evening_hour, social_evening_days: s.social_evening_days, social_reels: s.social_reels, social_reviews: s.social_reviews, social_report: s.social_report,
-        social_brand: s.social_brand, social_product_days: s.social_product_days, social_brand_voice: s.social_brand_voice, social_brand_story: s.social_brand_story, social_brand_cta: s.social_brand_cta, social_brand_hooks: s.social_brand_hooks, social_gumroad_links: JSON.stringify(gumroadLinks(s)), social_text: s.social_text, social_x_per_day: s.social_x_per_day, social_li_per_day: s.social_li_per_day },
+        social_brand: s.social_brand, social_product_days: s.social_product_days, social_brand_voice: s.social_brand_voice, social_brand_story: s.social_brand_story, social_brand_cta: s.social_brand_cta, social_brand_hooks: s.social_brand_hooks, social_gumroad_links: JSON.stringify(gumroadLinks(s)), social_text: s.social_text, social_x_per_day: s.social_x_per_day, social_li_per_day: s.social_li_per_day, social_pitch_x: s.social_pitch_x, social_pitch_li: s.social_pitch_li, social_studio_info: studioInfo(s) },
       products: all('SELECT id, slug, title FROM products WHERE published = 1 ORDER BY title'),
       queue: all(`SELECT sp.*, p.title AS product FROM social_posts sp LEFT JOIN products p ON p.id = sp.product_id
         WHERE sp.status IN ('draft', 'approved', 'posting', 'failed') AND sp.scheduled_at >= datetime('now', '-2 days') ORDER BY sp.scheduled_at, sp.platform`),
