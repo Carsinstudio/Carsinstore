@@ -1268,7 +1268,7 @@ ${recent.slice(0, 40).map(t => '- ' + t).join('\n') || '(nothing yet)'}` }];
       properties: { n: { type: 'integer' }, text: { type: 'string' } } } } },
   };
   async function writeValue(day, slots, s, notes, recent) {
-    const brief = slots.map((x, i) => ({ n: i + 1, platform: x.platform === 'x' ? 'X' : 'LinkedIn', kind: x.pitch ? 'pitch' : 'tip', topic: x.pillar, format: x.format.name, format_how: x.format.how }));
+    const brief = slots.map((x, i) => ({ n: i + 1, platform: x.platform === 'x' ? 'X' : 'LinkedIn', kind: x.pitch ? 'pitch' : 'tip', topic: x.pitch ? (/job seekers/.test(x.pillar) ? VALUE_PILLARS[VALUE_PILLARS.length - 1] : x.pillar) + '; speak to founders, coaches, consultants and freelancers' : x.pillar, format: x.format.name, format_how: x.format.how }));
     const pitching = slots.some(x => x.pitch);
     const system = `You write short educational posts for the personal X and LinkedIn accounts of Francis Adediran, a designer and LinkedIn brand strategist (founder of Carsin Studio and the Carsin Store).
 ${String(s.social_brand_voice || '').trim() ? `About him and his voice: ${s.social_brand_voice}\n` : ''}${String(s.social_voice || '').trim() ? `Brand voice: ${s.social_voice}\n` : ''}
