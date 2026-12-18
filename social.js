@@ -1190,6 +1190,17 @@ Client words (quote exactly, with the name and title):
 - "I build LinkedIn profiles myself and I still recommend Francis. He treats positioning and design as one job." Nosa Green, LinkedIn Profile Strategist, Faryir`;
   const studioInfo = s => String(s.social_studio_info || '').trim() || STUDIO_DEFAULT;
   const pitchCount = (s, platform) => Math.min(Math.max(Number(platform === 'x' ? s.social_pitch_x ?? 2 : s.social_pitch_li ?? 1) || 0, 0), 6);
+  // Story posts: 3 days a week (social_story_days, 0 = Sunday), one on each platform, told only from the true facts
+  // in social_brand_story, one chapter at a time, each ending with a lesson the reader can use.
+  const hasStories = s => String(s.social_brand_story || '').trim().length > 40;
+  const isStoryDay = (day, s) => hasStories(s) && String(s.social_story_days ?? '2,5,0').split(',').filter(x => x.trim() !== '').map(Number).includes(new Date(day + 'T12:00:00Z').getUTCDay());
+  const STORY_FORMATS = [
+    { name: 'turning point', how: 'One moment that changed his direction, told as a short scene, then what it taught him and what the reader can take from it.' },
+    { name: 'lesson learned', how: 'Something that went wrong or was hard, what he did, and the lesson for the reader. Kind to everyone involved.' },
+    { name: 'behind the scenes', how: 'How he actually works or worked (a real process from the facts), told in first person, ending with one useful takeaway.' },
+    { name: 'then and now', how: 'Where he started versus where he is now, using only the facts given, with the one thing that made the difference.' },
+    { name: 'honest admission', how: 'Something he did not know or could not do at first, how he figured it out, and the encouragement for the reader.' },
+  ];
   const PITCH_FORMATS = [
     { name: 'tip then offer', how: 'Give one genuinely useful LinkedIn profile tip first (most of the post), then a short bridge: if you would rather have it done for you, that is what Carsin Studio does. Name one package and what it includes.' },
     { name: 'free audit then offer', how: 'Teach a quick self-check of a profile (3 things to look at), then offer the rebuild for those who fail it, with the packages.' },
@@ -1268,8 +1279,9 @@ ${recent.slice(0, 40).map(t => '- ' + t).join('\n') || '(nothing yet)'}` }];
       properties: { n: { type: 'integer' }, text: { type: 'string' } } } } },
   };
   async function writeValue(day, slots, s, notes, recent) {
-    const brief = slots.map((x, i) => ({ n: i + 1, platform: x.platform === 'x' ? 'X' : 'LinkedIn', kind: x.pitch ? 'pitch' : 'tip', topic: x.pitch ? (/job seekers/.test(x.pillar) ? VALUE_PILLARS[VALUE_PILLARS.length - 1] : x.pillar) + '; speak to founders, coaches, consultants and freelancers' : x.pillar, format: x.format.name, format_how: x.format.how }));
-    const pitching = slots.some(x => x.pitch);
+    const brief = slots.map((x, i) => ({ n: i + 1, platform: x.platform === 'x' ? 'X' : 'LinkedIn', kind: x.story ? 'story' : x.pitch ? 'pitch' : 'tip', topic: x.pitch ? (/job seekers/.test(x.pillar) ? VALUE_PILLARS[VALUE_PILLARS.length - 1] : x.pillar) + '; speak to founders, coaches, consultants and freelancers' : x.pillar, format: x.format.name, format_how: x.format.how }));
+    const pitching = slots.some(x => x.pitch), storying = slots.some(x => x.story);
+    const pastStories = all("SELECT text FROM social_posts WHERE ref LIKE 'Story%' AND status IN ('draft', 'approved', 'posting', 'posted') ORDER BY scheduled_at DESC LIMIT 12").map(r => String(r.text).replace(/\s+/g, ' ').slice(0, 220));
     const system = `You write short educational posts for the personal X and LinkedIn accounts of Francis Adediran, a designer and LinkedIn brand strategist (founder of Carsin Studio and the Carsin Store).
 ${String(s.social_brand_voice || '').trim() ? `About him and his voice: ${s.social_brand_voice}\n` : ''}${String(s.social_voice || '').trim() ? `Brand voice: ${s.social_voice}\n` : ''}
 WHAT THESE POSTS ARE: ONLY LinkedIn profile optimisation and LinkedIn branding: banner, headline, Featured section, About, photo, positioning, personal brand on LinkedIn. Never Canva, general design, freelancing, AI tools or other topics. Tips, tricks, "did you know" facts, how-tos, "do it this way and you get this", "N ways to", "don't do X until you", common mistakes, and posts that show Francis as the authority on LinkedIn branding (his method, what he checks first, how he would fix something). Pure value, no selling. No hot takes or contrarian opinions.
@@ -1305,6 +1317,18 @@ PITCH POSTS (kind "pitch"): these sell Francis's LinkedIn branding service, Cars
 ${String(s.social_brand_story || '').trim() ? `His true story facts: ${s.social_brand_story}\n` : ''}
 CARSIN STUDIO FACTS:
 ${studioInfo(s)}
+` : ''}${storying ? `
+STORY POSTS (kind "story"): first-person stories from Francis's real life, the exception to "never tell personal stories":
+- Use ONLY the true facts below. Never add events, people, places, numbers, dialogue or results that aren't there. Never name clients or agencies; never describe or hint at work under NDA.
+- One chapter or one moment per post, never the whole story. Start in the moment ("The agency owner had changed his mind."), not with background.
+- Be kind to everyone in the story; no blame. End with the lesson and what the reader can take from it.
+- No selling and no link. At most one soft line about what he does now (LinkedIn branding).
+- X story posts: under 280 characters, 3 to 6 short lines. LinkedIn story posts: 150 to 260 words, short paragraphs.
+- Don't retell a chapter from these recent story posts; pick a different moment or angle:
+${pastStories.map(t => '  - ' + t).join('\n') || '  (none yet)'}
+
+HIS TRUE STORY FACTS:
+${s.social_brand_story}
 ` : ''}
 
 RESEARCH NOTES:
@@ -1332,27 +1356,34 @@ ${recent.slice(0, 80).map(t => '- ' + t).join('\n') || '(none yet)'}`;
           const k = times.reduce((b, t, j) => (Math.abs(t - pt) < Math.abs(times[b] - pt) ? j : b), 0);
           times = times.map((t, j) => (j === k ? null : t));
         }
+        // Roles for the day's slots, chosen by a hash so every run picks the same ones: pitch slots (product days get
+        // one fewer) and, on story days, one story slot.
+        const free = times.map((t, j) => (t == null ? null : j)).filter(j => j != null);
+        const k = Math.max(0, pitchCount(s, platform) - (isProductDay(day, s) ? 1 : 0));
+        const hashOrder = tag => free.map(j => [j, crypto.createHash('sha1').update(`${tag}:${day}:${platform}:${j}`).digest('hex')]).sort((a, b) => (a[1] < b[1] ? -1 : 1)).map(x => x[0]);
+        const pitchJs = new Set(hashOrder('pitch').slice(0, k));
+        const storyJ = isStoryDay(day, s) ? hashOrder('story').find(j => !pitchJs.has(j)) : undefined;
+        const roleOf = j => (pitchJs.has(j) ? 'Pitch' : j === storyJ ? 'Story' : 'Tip');
+        const roleOfRef = ref => (/^Pitch/.test(ref || '') ? 'Pitch' : /^Story/.test(ref || '') ? 'Story' : 'Tip');
         times.forEach((t, j) => {
           if (t == null) return;
           const at = new Date(day + 'T00:00:00Z'); at.setUTCMinutes(t - 60); // WAT is UTC+1
           if (at < new Date(Date.now() + 20 * 60e3)) return;
-          const slot = `t${j + 1}`;
-          if (one("SELECT 1 FROM social_posts WHERE platform = ? AND slot = ? AND substr(scheduled_at, 1, 10) = ? AND status IN ('draft', 'approved', 'posting', 'posted', 'failed')", platform, slot, sqlTime(at).slice(0, 10))) return;
-          slots.push({ platform, slot, at, j });
+          const slot = `t${j + 1}`, role = roleOf(j);
+          const ex = one("SELECT id, status, ref FROM social_posts WHERE platform = ? AND slot = ? AND substr(scheduled_at, 1, 10) = ? AND status IN ('draft', 'approved', 'posting', 'posted', 'failed') ORDER BY id DESC LIMIT 1", platform, slot, sqlTime(at).slice(0, 10));
+          if (ex) {
+            if (ex.status !== 'draft' || roleOfRef(ex.ref) === role) return;
+            run('DELETE FROM social_posts WHERE id = ?', ex.id); // an unapproved draft whose role changed (e.g. story days added)
+          }
+          slots.push({ platform, slot, at, j, pitch: role === 'Pitch', story: role === 'Story' });
         });
-        // Pitch slots for this platform and day: chosen by a hash among the day's tip slots. Product days get one fewer.
-        const free = times.map((t, j) => (t == null ? null : j)).filter(j => j != null);
-        const k = Math.max(0, pitchCount(s, platform) - (isProductDay(day, s) ? 1 : 0));
-        const order = free.map(j => [j, crypto.createHash('sha1').update(`pitch:${day}:${platform}:${j}`).digest('hex')]).sort((a, b) => (a[1] < b[1] ? -1 : 1)).map(x => x[0]);
-        const pitchJs = new Set(order.slice(0, k));
-        for (const x of slots) if (x.platform === platform && pitchJs.has(x.j)) x.pitch = true;
       }
       if (!slots.length) continue;
       // Spread topics and formats: each platform walks the lists at its own pace, so X and LinkedIn differ on the same day.
       slots.forEach((x, j) => {
         const n = counter + j;
         x.pillar = VALUE_PILLARS[(n * 5 + (x.platform === 'x' ? 0 : 3)) % VALUE_PILLARS.length];
-        x.format = x.pitch ? PITCH_FORMATS[(n * 3 + (x.platform === 'x' ? 0 : 2)) % PITCH_FORMATS.length] : VALUE_FORMATS[(n * 7 + (x.platform === 'x' ? 0 : 5)) % VALUE_FORMATS.length];
+        x.format = x.story ? STORY_FORMATS[(n + (x.platform === 'x' ? 0 : 2)) % STORY_FORMATS.length] : x.pitch ? PITCH_FORMATS[(n * 3 + (x.platform === 'x' ? 0 : 2)) % PITCH_FORMATS.length] : VALUE_FORMATS[(n * 7 + (x.platform === 'x' ? 0 : 5)) % VALUE_FORMATS.length];
       });
       const recent = all("SELECT text FROM social_posts WHERE kind = 'value' ORDER BY scheduled_at DESC LIMIT 80").map(r => String(r.text).split('\n')[0].slice(0, 120));
       if (notes == null) notes = await valueResearch(s, recent);
@@ -1363,7 +1394,7 @@ ${recent.slice(0, 80).map(t => '- ' + t).join('\n') || '(none yet)'}`;
         if (!text) continue;
         if (x.platform === 'x' && xLength(text) > 280) text = text.slice(0, 279).replace(/\s+\S*$/, '') + '…';
         run(`INSERT INTO social_posts (platform, product_id, text, image_url, link, scheduled_at, slot, kind, ref) VALUES (?, NULL, ?, NULL, NULL, ?, ?, 'value', ?)`,
-          x.platform, text, sqlTime(x.at), x.slot, x.pitch ? `Pitch · ${x.format.name}` : `${x.format.name} · ${x.pillar.split(/[:(]/)[0].trim()}`);
+          x.platform, text, sqlTime(x.at), x.slot, x.story ? `Story · ${x.format.name}` : x.pitch ? `Pitch · ${x.format.name}` : `${x.format.name} · ${x.pillar.split(/[:(]/)[0].trim()}`);
         created++;
       }
       counter += slots.length;
@@ -1493,7 +1524,7 @@ ${recent.slice(0, 80).map(t => '- ' + t).join('\n') || '(none yet)'}`;
       accounts,
       settings: { social_enabled: s.social_enabled, social_hour: s.social_hour, social_platforms: s.social_platforms, social_voice: s.social_voice,
         social_evening: s.social_evening, social_evening_hour: s.social_evening_hour, social_evening_days: s.social_evening_days, social_reels: s.social_reels, social_reviews: s.social_reviews, social_report: s.social_report,
-        social_brand: s.social_brand, social_product_days: s.social_product_days, social_brand_voice: s.social_brand_voice, social_brand_story: s.social_brand_story, social_brand_cta: s.social_brand_cta, social_brand_hooks: s.social_brand_hooks, social_gumroad_links: JSON.stringify(gumroadLinks(s)), social_text: s.social_text, social_x_per_day: s.social_x_per_day, social_li_per_day: s.social_li_per_day, social_pitch_x: s.social_pitch_x, social_pitch_li: s.social_pitch_li, social_studio_info: studioInfo(s) },
+        social_brand: s.social_brand, social_product_days: s.social_product_days, social_brand_voice: s.social_brand_voice, social_brand_story: s.social_brand_story, social_brand_cta: s.social_brand_cta, social_brand_hooks: s.social_brand_hooks, social_gumroad_links: JSON.stringify(gumroadLinks(s)), social_text: s.social_text, social_x_per_day: s.social_x_per_day, social_li_per_day: s.social_li_per_day, social_pitch_x: s.social_pitch_x, social_pitch_li: s.social_pitch_li, social_studio_info: studioInfo(s), social_story_days: s.social_story_days },
       products: all('SELECT id, slug, title FROM products WHERE published = 1 ORDER BY title'),
       queue: all(`SELECT sp.*, p.title AS product FROM social_posts sp LEFT JOIN products p ON p.id = sp.product_id
         WHERE sp.status IN ('draft', 'approved', 'posting', 'failed') AND sp.scheduled_at >= datetime('now', '-2 days') ORDER BY sp.scheduled_at, sp.platform`),
