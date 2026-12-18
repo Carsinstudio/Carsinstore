@@ -1189,7 +1189,7 @@ Client words (quote exactly, with the name and title):
 - "Quick replies, and everything landed on time, exactly as promised. Our profile finally matches the quality of our campaigns." Lucas Becker, Influencer Campaigns, Hadeo
 - "I build LinkedIn profiles myself and I still recommend Francis. He treats positioning and design as one job." Nosa Green, LinkedIn Profile Strategist, Faryir`;
   const studioInfo = s => String(s.social_studio_info || '').trim() || STUDIO_DEFAULT;
-  const pitchCount = (s, platform) => Math.min(Math.max(Number(platform === 'x' ? s.social_pitch_x ?? 2 : s.social_pitch_li ?? 1) || 0, 0), 6);
+  const pitchesPerWeek = (s, platform) => Math.min(Math.max(Number(platform === 'x' ? s.social_pitch_x_week ?? 3 : s.social_pitch_li_week ?? 2) || 0, 0), 7);
   // Story posts: 3 days a week (social_story_days, 0 = Sunday), one on each platform, told only from the true facts
   // in social_brand_story, one chapter at a time, each ending with a lesson the reader can use.
   const hasStories = s => String(s.social_brand_story || '').trim().length > 40;
@@ -1338,42 +1338,80 @@ RECENT OPENINGS (don't repeat these ideas or first lines):
 ${recent.slice(0, 80).map(t => '- ' + t).join('\n') || '(none yet)'}`;
     return claudeJson(system, `Posts for ${day}:\n${JSON.stringify(brief, null, 1)}`, VALUE_SCHEMA);
   }
-  async function fillValue({ maxDays = 8 } = {}) {
+  // One day's tip slots for a platform: the times (the product post's slot is null on product days) and the role of
+  // each slot. Pitch days (pitchesPerWeek of them, product and story days last in line) get one pitch slot; story days
+  // get one story slot. Chosen by a hash, so every run picks the same ones.
+  const slotHash = t => crypto.createHash('sha1').update(t).digest('hex');
+  function planDay(day, platform, s) {
+    const hour = Math.min(Math.max(Number(s.social_hour) || 10, 0), 23);
+    let times = valueTimes(day, platform, perDay(s, platform));
+    if (isProductDay(day, s)) { // the product post takes the slot nearest its time
+      const pt = hour * 60 + STAGGER[platform];
+      const k = times.reduce((b, t, j) => (Math.abs(t - pt) < Math.abs(times[b] - pt) ? j : b), 0);
+      times = times.map((t, j) => (j === k ? null : t));
+    }
+    const free = times.map((t, j) => (t == null ? null : j)).filter(j => j != null);
+    const order = tag => free.map(j => [j, slotHash(`${tag}:${day}:${platform}:${j}`)]).sort((a, b) => (a[1] < b[1] ? -1 : 1)).map(x => x[0]);
+    const storyJ = isStoryDay(day, s) ? order('story')[0] : undefined;
+    const week = Array.from({ length: 7 }, (_, i) => { const d = new Date(weekOf(day) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + i); return d.toISOString().slice(0, 10); });
+    const ranked = week.map(d => [d, (isProductDay(d, s) ? 2 : 0) + (isStoryDay(d, s) ? 1 : 0), slotHash(`pitchday:${d}:${platform}`)])
+      .sort((a, b) => a[1] - b[1] || (a[2] < b[2] ? -1 : 1)).map(x => x[0]);
+    const pitchDay = ranked.slice(0, pitchesPerWeek(s, platform)).includes(day);
+    const pitchJ = pitchDay ? order('pitch').find(j => j !== storyJ) : undefined;
+    return { times, roleOf: j => (j === pitchJ ? 'Pitch' : j === storyJ ? 'Story' : 'Tip') };
+  }
+  const slotAt = (day, t) => { const at = new Date(day + 'T00:00:00Z'); at.setUTCMinutes(t - 60); return at; }; // WAT is UTC+1
+  const roleOfRef = ref => (/^Pitch/.test(ref || '') ? 'Pitch' : /^Story/.test(ref || '') ? 'Story' : 'Tip');
+  // Moves the queued tips (not yet posted) onto the current schedule, in their order, without rewriting them.
+  // Story slots are left free (fillValue writes the stories), so the queue keeps its 3 stories a week.
+  function rescheduleValue() {
+    const s = getSettings();
+    const out = {};
+    for (const platform of ['x', 'linkedin']) {
+      const posts = all("SELECT id, ref FROM social_posts WHERE kind = 'value' AND platform = ? AND status IN ('draft', 'approved', 'failed') AND scheduled_at > datetime('now', '+20 minutes') ORDER BY scheduled_at, id", platform);
+      const stories = posts.filter(p => roleOfRef(p.ref) === 'Story'), rest = posts.filter(p => roleOfRef(p.ref) !== 'Story');
+      let moved = 0;
+      for (let i = 0; i < 400 && (rest.length || stories.length); i++) {
+        const day = new Date(Date.now() + 3600e3 + i * 864e5).toISOString().slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(s.social_text_from || '') && day < s.social_text_from) continue;
+        const { times, roleOf } = planDay(day, platform, s);
+        times.forEach((t, j) => {
+          if (t == null) return;
+          const at = slotAt(day, t);
+          if (at < new Date(Date.now() + 20 * 60e3)) return;
+          if (one("SELECT 1 FROM social_posts WHERE kind = 'value' AND platform = ? AND slot = ? AND substr(scheduled_at, 1, 10) = ? AND status IN ('posting', 'posted')", platform, `t${j + 1}`, sqlTime(at).slice(0, 10))) return;
+          const p = roleOf(j) === 'Story' ? stories.shift() : rest.shift();
+          if (!p) return;
+          run('UPDATE social_posts SET scheduled_at = ?, slot = ? WHERE id = ?', sqlTime(at), `t${j + 1}`, p.id);
+          moved++;
+        });
+      }
+      out[platform] = moved;
+    }
+    return out;
+  }
+  admin.post('/social/reschedule', (_req, res) => res.json(rescheduleValue()));
+  async function fillValue({ maxDays = 8, resync = false } = {}) {
     const s = getSettings();
     if (!textMode(s) || !configured.ai()) return 0;
     const platforms = activePlatforms(s).filter(p => p === 'x' || p === 'linkedin');
     if (!platforms.length) return 0;
-    const hour = Math.min(Math.max(Number(s.social_hour) || 10, 0), 23);
     let created = 0, notes = null, counter = one("SELECT COUNT(*) AS n FROM social_posts WHERE kind = 'value'").n;
     for (let i = 0; i < maxDays; i++) {
       const day = new Date(Date.now() + 3600e3 + i * 864e5).toISOString().slice(0, 10); // Nigeria date
       if (/^\d{4}-\d{2}-\d{2}$/.test(s.social_text_from || '') && day < s.social_text_from) continue; // tips start on this date
       const slots = [];
       for (const platform of platforms) {
-        let times = valueTimes(day, platform, perDay(s, platform));
-        if (isProductDay(day, s)) { // the product post takes the slot nearest its time
-          const pt = hour * 60 + STAGGER[platform];
-          const k = times.reduce((b, t, j) => (Math.abs(t - pt) < Math.abs(times[b] - pt) ? j : b), 0);
-          times = times.map((t, j) => (j === k ? null : t));
-        }
-        // Roles for the day's slots, chosen by a hash so every run picks the same ones: pitch slots (product days get
-        // one fewer) and, on story days, one story slot.
-        const free = times.map((t, j) => (t == null ? null : j)).filter(j => j != null);
-        const k = Math.max(0, pitchCount(s, platform) - (isProductDay(day, s) ? 1 : 0));
-        const hashOrder = tag => free.map(j => [j, crypto.createHash('sha1').update(`${tag}:${day}:${platform}:${j}`).digest('hex')]).sort((a, b) => (a[1] < b[1] ? -1 : 1)).map(x => x[0]);
-        const pitchJs = new Set(hashOrder('pitch').slice(0, k));
-        const storyJ = isStoryDay(day, s) ? hashOrder('story').find(j => !pitchJs.has(j)) : undefined;
-        const roleOf = j => (pitchJs.has(j) ? 'Pitch' : j === storyJ ? 'Story' : 'Tip');
-        const roleOfRef = ref => (/^Pitch/.test(ref || '') ? 'Pitch' : /^Story/.test(ref || '') ? 'Story' : 'Tip');
+        const { times, roleOf } = planDay(day, platform, s);
         times.forEach((t, j) => {
           if (t == null) return;
-          const at = new Date(day + 'T00:00:00Z'); at.setUTCMinutes(t - 60); // WAT is UTC+1
+          const at = slotAt(day, t);
           if (at < new Date(Date.now() + 20 * 60e3)) return;
           const slot = `t${j + 1}`, role = roleOf(j);
           const ex = one("SELECT id, status, ref FROM social_posts WHERE platform = ? AND slot = ? AND substr(scheduled_at, 1, 10) = ? AND status IN ('draft', 'approved', 'posting', 'posted', 'failed') ORDER BY id DESC LIMIT 1", platform, slot, sqlTime(at).slice(0, 10));
           if (ex) {
-            if (ex.status !== 'draft' || roleOfRef(ex.ref) === role) return;
-            run('DELETE FROM social_posts WHERE id = ?', ex.id); // an unapproved draft whose role changed (e.g. story days added)
+            if (!resync || ex.status !== 'draft' || roleOfRef(ex.ref) === role) return;
+            run('DELETE FROM social_posts WHERE id = ?', ex.id); // an unapproved draft whose role changed
           }
           slots.push({ platform, slot, at, j, pitch: role === 'Pitch', story: role === 'Story' });
         });
@@ -1401,11 +1439,11 @@ ${recent.slice(0, 80).map(t => '- ' + t).join('\n') || '(none yet)'}`;
     }
     return created;
   }
-  admin.post('/social/value', wrap(async (_req, res) => {
+  admin.post('/social/value', wrap(async (req, res) => {
     if (!configured.ai()) return bad(res, 'Add ANTHROPIC_API_KEY in Railway first.');
     if (generating) return bad(res, 'Already writing posts. Give it a minute.');
     generating = true;
-    try { res.json({ created: await fillValue() }); } catch (e) { bad(res, e.message); } finally { generating = false; }
+    try { res.json({ created: await fillValue({ resync: !!req.body?.resync }) }); } catch (e) { bad(res, e.message); } finally { generating = false; }
   }));
 
   // ---------- schedule upkeep ----------
@@ -1524,7 +1562,7 @@ ${recent.slice(0, 80).map(t => '- ' + t).join('\n') || '(none yet)'}`;
       accounts,
       settings: { social_enabled: s.social_enabled, social_hour: s.social_hour, social_platforms: s.social_platforms, social_voice: s.social_voice,
         social_evening: s.social_evening, social_evening_hour: s.social_evening_hour, social_evening_days: s.social_evening_days, social_reels: s.social_reels, social_reviews: s.social_reviews, social_report: s.social_report,
-        social_brand: s.social_brand, social_product_days: s.social_product_days, social_brand_voice: s.social_brand_voice, social_brand_story: s.social_brand_story, social_brand_cta: s.social_brand_cta, social_brand_hooks: s.social_brand_hooks, social_gumroad_links: JSON.stringify(gumroadLinks(s)), social_text: s.social_text, social_x_per_day: s.social_x_per_day, social_li_per_day: s.social_li_per_day, social_pitch_x: s.social_pitch_x, social_pitch_li: s.social_pitch_li, social_studio_info: studioInfo(s), social_story_days: s.social_story_days },
+        social_brand: s.social_brand, social_product_days: s.social_product_days, social_brand_voice: s.social_brand_voice, social_brand_story: s.social_brand_story, social_brand_cta: s.social_brand_cta, social_brand_hooks: s.social_brand_hooks, social_gumroad_links: JSON.stringify(gumroadLinks(s)), social_text: s.social_text, social_x_per_day: s.social_x_per_day, social_li_per_day: s.social_li_per_day, social_pitch_x_week: s.social_pitch_x_week, social_pitch_li_week: s.social_pitch_li_week, social_studio_info: studioInfo(s), social_story_days: s.social_story_days },
       products: all('SELECT id, slug, title FROM products WHERE published = 1 ORDER BY title'),
       queue: all(`SELECT sp.*, p.title AS product FROM social_posts sp LEFT JOIN products p ON p.id = sp.product_id
         WHERE sp.status IN ('draft', 'approved', 'posting', 'failed') AND sp.scheduled_at >= datetime('now', '-2 days') ORDER BY sp.scheduled_at, sp.platform`),
